@@ -1,0 +1,778 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sin recolector · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="memoria">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 02 DE 11</span><h1>Por qué Rust no necesita recolector</h1><p class="lede">Cada lenguaje responde de una manera a una pregunta: ¿quién devuelve la memoria que el programa ya no usa? C lo deja en manos del programador, Python cuenta cuántos usan cada objeto, Java y Go mandan un recolector, y Rust hizo algo distinto: el compilador decide, mirando quién es dueño de cada valor. Este capítulo compara las cuatro respuestas, enseña la de Rust con un programa que imprime el momento exacto en que libera cada bloque y muestra el costo de cada una.</p></header>
+<section><div class="prose"><p>Gonzalo Zambrano ya sabe qué quiere de su analizador: leer el registro de la noche del incidente INC-118 (el número del ticket de incidente, contado en DevOps), que son 180.096 líneas y unos 12 MB de texto. Lo primero que hace el programa es traer ese texto del archivo a la memoria. Son doce millones de bytes que alguien tuvo que pedir y que alguien tiene que devolver cuando el programa termine con ellos. Este capítulo es la respuesta a quién. Ninguno de los lenguajes que ya conocen casi todos los lectores (Python, Java, Go o C) responde igual, y la respuesta de Rust es la razón de que el analizador pueda leer un archivo grande sin pausas y sin riesgo de memoria mal usada.</p><p>Una advertencia de método: aquí no escribimos todavía el analizador. Usamos programas chicos que imprimen cada paso, para ver la memoria moverse.</p></div></section>
+<section><h2>Dónde vive cada valor, en una línea: la pila y el montículo</h2><div class="prose"><p>Un programa usa dos zonas de memoria. La <b>pila</b> (<i>stack</i>) guarda los valores de tamaño fijo y conocido de antemano (un número, un booleano, una dirección) en <b>marcos</b> (<i>frames</i>): uno por cada función que está corriendo, que se apila al llamar y se desapila al volver. El <b>montículo</b> (<i>heap</i>) guarda lo que puede crecer o cuyo tamaño se decide mientras el programa corre: el texto de un archivo, una lista que se llena.</p><p>Un <code>String</code> de Rust, el tipo del texto que se puede crecer, es el ejemplo perfecto porque usa las dos. La variable vive en la pila y son tres casillas fijas (24 bytes en una máquina de 64 bits): un <b>puntero</b> (<i>pointer</i>) a donde empiezan los caracteres, la <b>longitud</b> (<i>length</i>), cuántos bytes tiene el texto, y la <b>capacidad</b> (<i>capacity</i>), cuántos caben antes de pedir más espacio. Los caracteres mismos viven en un bloque del montículo.</p></div><figure class="fig fig-esquema" id="02-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 360" style="min-width:760px" role="img" aria-label="La pila y el montículo con un String. A la izquierda, la pila con el marco de main: la variable texto ocupa tres casillas de tamaño fijo, un puntero, la longitud 12 y la capacidad 12. A la derecha, el montículo con un bloque de 12 bytes que guarda los caracteres de pedido-59521. Una flecha lleva del puntero al bloque. Debajo, un entero y un booleano viven completos en la pila.">
+<defs><marker id="f02d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<rect x="10" y="10" width="360" height="340" rx="8" class="caja"/>
+<rect x="530" y="10" width="360" height="340" rx="8" class="caja"/>
+<text x="190" y="34" class="t t-b" text-anchor="middle">Pila (stack)</text>
+<text x="710" y="34" class="t t-b" text-anchor="middle">Montículo (heap)</text>
+<text x="190" y="50" class="t t-xs t-m" text-anchor="middle">tamaños fijos, se apila y desapila sola</text>
+<text x="710" y="50" class="t t-xs t-m" text-anchor="middle">bloques que piden espacio mientras corre</text>
+<rect x="30" y="66" width="320" height="170" rx="8" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="40" y="84" class="t t-xs t-m" text-anchor="start">marco de main</text>
+<text x="40" y="112" class="t t-s t-mono" text-anchor="start">texto</text>
+<rect x="100" y="92" width="76" height="40" rx="4" class="caja" style="fill:var(--card);stroke:var(--accent)"/>
+<text x="138" y="108" class="t t-xs t-m" text-anchor="middle">ptr</text>
+<text x="138" y="124" class="t t-s t-mono t-b" text-anchor="middle">→</text>
+<rect x="180" y="92" width="76" height="40" rx="4" class="caja" style="fill:var(--card);stroke:var(--accent)"/>
+<text x="218" y="108" class="t t-xs t-m" text-anchor="middle">len</text>
+<text x="218" y="124" class="t t-s t-mono t-b" text-anchor="middle">12</text>
+<rect x="260" y="92" width="76" height="40" rx="4" class="caja" style="fill:var(--card);stroke:var(--accent)"/>
+<text x="298" y="108" class="t t-xs t-m" text-anchor="middle">cap</text>
+<text x="298" y="124" class="t t-s t-mono t-b" text-anchor="middle">12</text>
+<text x="40" y="176" class="t t-s t-mono" text-anchor="start">n</text>
+<rect x="100" y="158" width="76" height="28" rx="4" class="caja" style="fill:var(--card);stroke:var(--accent)"/>
+<text x="138" y="177" class="t t-s t-mono t-b" text-anchor="middle">5</text>
+<text x="40" y="214" class="t t-s t-mono" text-anchor="start">activo</text>
+<rect x="100" y="196" width="76" height="28" rx="4" class="caja" style="fill:var(--card);stroke:var(--accent)"/>
+<text x="138" y="215" class="t t-s t-mono t-b" text-anchor="middle">true</text>
+<text x="240" y="176" class="t t-xs t-mono" text-anchor="start">let n = 5;</text>
+<text x="240" y="215" class="t t-xs t-mono" text-anchor="start">let activo = true;</text>
+<rect x="548" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="561" y="117" class="t t-s t-mono" text-anchor="middle">p</text>
+<rect x="575" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="588" y="117" class="t t-s t-mono" text-anchor="middle">e</text>
+<rect x="602" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="615" y="117" class="t t-s t-mono" text-anchor="middle">d</text>
+<rect x="629" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="642" y="117" class="t t-s t-mono" text-anchor="middle">i</text>
+<rect x="656" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="669" y="117" class="t t-s t-mono" text-anchor="middle">d</text>
+<rect x="683" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="696" y="117" class="t t-s t-mono" text-anchor="middle">o</text>
+<rect x="710" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="723" y="117" class="t t-s t-mono" text-anchor="middle">-</text>
+<rect x="737" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="750" y="117" class="t t-s t-mono" text-anchor="middle">5</text>
+<rect x="764" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="777" y="117" class="t t-s t-mono" text-anchor="middle">9</text>
+<rect x="791" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="804" y="117" class="t t-s t-mono" text-anchor="middle">5</text>
+<rect x="818" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="831" y="117" class="t t-s t-mono" text-anchor="middle">2</text>
+<rect x="845" y="92" width="26" height="40" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="858" y="117" class="t t-s t-mono" text-anchor="middle">1</text>
+<text x="548" y="150" class="t t-xs t-m" text-anchor="start">bloque de 12 bytes</text>
+<text x="548" y="166" class="t t-xs t-mono" text-anchor="start">pedido-59521</text>
+<line x1="138" y1="92" x2="138" y2="76" class="ln"/>
+<path d="M 138 92 C 138 60 400 60 548 100" class="ln s-apl" fill="none" style="stroke-width:2" marker-end="url(#f02d1-a)"/>
+<text x="450" y="62" class="t t-xs t-m" text-anchor="middle">puntero</text>
+<text x="450" y="270" class="t t-s t-mono" text-anchor="middle">let texto = String::from("pedido-59521");</text>
+<text x="450" y="296" class="t t-xs t-m" text-anchor="middle">Lo que tiene tamaño fijo vive entero en la pila; los caracteres, que pueden crecer, viven en el montículo.</text>
+<text x="450" y="314" class="t t-xs t-m" text-anchor="middle">La pila y el montículo a fondo están en Arquitectura del computador, cap. 7.</text>
+<text x="450" y="338" class="t t-s t-b" text-anchor="middle">Quien es dueño del bloque del montículo es la variable texto.</text>
+</svg></div><figcaption><b>Un <code>String</code> en la pila y el montículo.</b> A la izquierda, el marco de <code>main</code>: <code>texto</code> ocupa tres casillas (puntero, longitud 12, capacidad 12), y <code>n</code> y <code>activo</code>, que son valores simples, viven enteros en la pila. A la derecha, el bloque del montículo con los doce bytes de <code>pedido-59521</code>. La flecha va del puntero al bloque.</figcaption></figure><div class="prose"><p>Lo importante para este capítulo es una asimetría. La pila se limpia sola: al volver la función, su marco desaparece. El montículo no: un bloque pedido al montículo se queda ahí hasta que alguien lo devuelva. Todo el problema de la memoria es ese «alguien». La pila y el montículo a fondo, con los marcos y las direcciones, están en <a href="https://aaramirez.github.io/arquitectura-del-computador/07-funciones-y-pila.html" target="_blank" rel="noopener">Arquitectura del computador, cap. 7</a>.</p></div></section>
+<section><h2>A mano: <code>malloc</code> y <code>free</code> en C, y lo que sale mal</h2><div class="prose"><p>En C, la respuesta es: tú. Así lee C un archivo completo a memoria (el código es corto; lo leemos línea a línea):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">FILE *archivo = fopen("pedidos.log", "rb");   // abre el archivo</span>
+<span class="ln">fseek(archivo, 0, SEEK_END);                  // salta al final</span>
+<span class="ln">long tamano = ftell(archivo);                 // y mide cuántos bytes hay</span>
+<span class="ln">rewind(archivo);                              // vuelve al principio</span>
+<span class="ln">char *texto = malloc(tamano + 1);             // pide un bloque (tamaño + 1)</span>
+<span class="ln">fread(texto, 1, tamano, archivo);             // lee los bytes al bloque</span>
+<span class="ln">texto[tamano] = '\0';                         // marca el final del texto</span>
+<span class="ln">fclose(archivo);                              // cierra el archivo</span>
+<span class="ln">/* ... usar texto ... */</span>
+<span class="ln">free(texto);                                  // devuelve el bloque: tu tarea</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>malloc</code> es la función que pide un bloque al montículo y <code>free</code> la que lo devuelve. Nadie vigila que <code>free</code> se llame, que se llame una vez, ni que <code>texto</code> no se use después. Con un programa chico se vigila a ojo; con un programa de millones de líneas y muchas manos, las cuatro familias de errores del capítulo anterior aparecen. Y además hay un quinto problema que no era de seguridad sino de paciencia: la <b>fuga de memoria</b> (<i>memory leak</i>), el bloque que nunca se devuelve. Un servidor que filtra unos kilobytes por petición se queda sin memoria al cabo de días.</p></div><figure class="fig fig-flujo" id="02-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:760px" role="img" aria-label="Memoria a mano en C. El camino correcto es malloc, usar y free, una sola vez. Cuatro desvíos llevan a errores: olvidar el free causa una fuga de memoria; llamar free antes del último uso deja un puntero colgante (dangling pointer) y se usa memoria liberada; llamar free dos veces la libera doble; escribir más allá del tamaño pedido desborda el búfer. Ninguno lo detecta el compilador de C.">
+<defs><marker id="f02d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<rect x="30" y="150" width="130" height="50" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="95.0" y="172.0" class="t t-s t-b t-mono" text-anchor="middle">malloc(n)</text>
+<text x="95.0" y="187.0" class="t t-xs t-m" text-anchor="middle">pide un bloque</text>
+<rect x="220" y="150" width="130" height="50" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="285.0" y="172.0" class="t t-s t-b" text-anchor="middle">usar</text>
+<text x="285.0" y="187.0" class="t t-xs t-m" text-anchor="middle">leer y escribir</text>
+<rect x="410" y="150" width="130" height="50" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="475.0" y="172.0" class="t t-s t-b t-mono" text-anchor="middle">free(p)</text>
+<text x="475.0" y="187.0" class="t t-xs t-m" text-anchor="middle">lo devuelve</text>
+<rect x="600" y="150" width="130" height="50" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="665.0" y="172.0" class="t t-s t-b" text-anchor="middle">listo</text>
+<text x="665.0" y="187.0" class="t t-xs t-m" text-anchor="middle">una sola vez</text>
+<line x1="160" y1="175" x2="220" y2="175" class="ln" marker-end="url(#f02d3-a)"/>
+<line x1="350" y1="175" x2="410" y2="175" class="ln" marker-end="url(#f02d3-a)"/>
+<line x1="540" y1="175" x2="600" y2="175" class="ln" marker-end="url(#f02d3-a)"/>
+<rect x="40" y="40" width="230" height="52" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="155.0" y="63.0" class="t t-s t-b" text-anchor="middle">se olvida el free</text>
+<text x="155.0" y="78.0" class="t t-xs t-m" text-anchor="middle">fuga: la memoria no vuelve</text>
+<rect x="310" y="40" width="250" height="52" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="435.0" y="63.0" class="t t-s t-b" text-anchor="middle">free antes del último uso</text>
+<text x="435.0" y="78.0" class="t t-xs t-m" text-anchor="middle">puntero colgante (dangling pointer)</text>
+<rect x="600" y="40" width="260" height="52" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="730.0" y="63.0" class="t t-s t-b" text-anchor="middle">free dos veces</text>
+<text x="730.0" y="78.0" class="t t-xs t-m" text-anchor="middle">doble liberación</text>
+<rect x="220" y="270" width="250" height="52" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="345.0" y="293.0" class="t t-s t-b" text-anchor="middle">se escribe más de n bytes</text>
+<text x="345.0" y="308.0" class="t t-xs t-m" text-anchor="middle">desborda el búfer</text>
+<rect x="520" y="270" width="250" height="52" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="645.0" y="293.0" class="t t-s t-b" text-anchor="middle">no se revisa si malloc falló</text>
+<text x="645.0" y="308.0" class="t t-xs t-m" text-anchor="middle">se usa un puntero nulo</text>
+<line x1="285" y1="150" x2="160" y2="92" class="ln s-warm" marker-end="url(#f02d3-a)"/>
+<line x1="350" y1="150" x2="400" y2="92" class="ln s-warm" marker-end="url(#f02d3-a)"/>
+<line x1="520" y1="150" x2="650" y2="92" class="ln s-warm" marker-end="url(#f02d3-a)"/>
+<line x1="285" y1="200" x2="330" y2="270" class="ln s-warm" marker-end="url(#f02d3-a)"/>
+<line x1="475" y1="200" x2="600" y2="270" class="ln s-warm" marker-end="url(#f02d3-a)"/>
+<text x="450" y="354" class="t t-s t-b" text-anchor="middle">El compilador de C acepta todos los desvíos: el trabajo de acordarse es del programador.</text>
+</svg></div><figcaption><b>El ciclo a mano y sus desvíos.</b> El camino correcto es pedir, usar, devolver una sola vez. Cada desvío es un error que el compilador de C acepta: olvidar el <code>free</code> (fuga), devolverlo antes del último uso (puntero colgante, <i>dangling pointer</i>), devolverlo dos veces, escribir más de lo pedido o usar un puntero nulo.</figcaption></figure><div class="prose"><p>Lo que da C a cambio es control total y ningún costo oculto: el programa hace exactamente lo que escribiste, cuando lo escribiste. Es la razón por la que se sigue usando para sistemas operativos y controladores. La cuestión es si hace falta que ese control sea tuyo.</p></div></section>
+<section><h2>Las otras respuestas: conteo de referencias y recolector</h2><div class="prose"><p>La segunda respuesta es que el lenguaje se ocupe. Hay dos formas.</p><p><b>Conteo de referencias</b> (<i>reference counting</i>): cada objeto lleva un contador de cuántas variables lo usan. Cuando una variable deja de apuntarlo (porque se reasigna o sale de alcance), el contador baja, y cuando llega a cero el objeto se libera en el acto. Es lo que hacen <b>Python</b> (el intérprete estándar, CPython) y <b>Swift</b> (con el nombre de <b>ARC</b>, <i>Automatic Reference Counting</i>, conteo automático de referencias). Es fácil de entender y libera pronto. Su costo es que cada objeto paga un contador y que dos objetos que se apuntan entre sí (un ciclo) nunca llegan a cero; Python los atrapa con un recolector extra que corre de vez en cuando.</p><p>Este es un programa real de Python, que imprime cuándo se libera cada objeto, y lo que imprimió en Python 3.12 en esta máquina:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">class Lote:</span>
+<span class="ln">    def __init__(self, n): self.n = n; print(f"  crea {n}")</span>
+<span class="ln">    def __del__(self): print(f"  libera {self.n}")</span>
+<span class="ln"></span>
+<span class="ln">def trabajo():</span>
+<span class="ln">    for n in "ABC":</span>
+<span class="ln">        l = Lote(n)</span>
+<span class="ln">        print(f"  usa {n}")</span>
+<span class="ln">    print("  fin de trabajo()")</span>
+<span class="ln"></span>
+<span class="ln">print("inicio"); trabajo(); print("después de trabajo()")</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">inicio</span>
+<span class="ln">  crea A</span>
+<span class="ln">  usa A</span>
+<span class="ln">  crea B</span>
+<span class="ln">  libera A</span>
+<span class="ln">  usa B</span>
+<span class="ln">  crea C</span>
+<span class="ln">  libera B</span>
+<span class="ln">  usa C</span>
+<span class="ln">  fin de trabajo()</span>
+<span class="ln">  libera C</span>
+<span class="ln">después de trabajo()</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Fíjate en lo exacto: <code>A</code> se libera cuando <code>l</code> pasa a apuntar a <code>B</code> (la reasignación baja su contador a cero), y <code>C</code> se libera al volver la función, cuando el último <code>l</code> desaparece. Libera pronto y de forma predecible, salvo con ciclos.</p><p><b>Recolector de basura</b> (<i>garbage collector</i>, GC): un programa que corre junto al tuyo, de vez en cuando, y averigua qué bloques ya no se pueden alcanzar desde ninguna variable viva, y los libera todos juntos. Es lo que usan <b>Java</b>, <b>Go</b> y <b>JavaScript</b>. Para el programador es lo más cómodo: nunca llama a <code>free</code> y no hay ciclos que importen. Su costo es que <b>no sabes cuándo corre</b>: el bloque no usado sigue ocupando memoria hasta que el recolector pasa, y mientras trabaja puede detener el programa unos instantes (una <b>pausa</b>, <i>pause</i>; los recolectores modernos las hacen cortas, pero no cero). Cómo trabaja un recolector por dentro está en <a href="https://aaramirez.github.io/compiladores/13-recoleccion-de-basura.html" target="_blank" rel="noopener">Compiladores, cap. 13</a>; el de Go, en <a href="https://aaramirez.github.io/go/02-el-lenguaje.html" target="_blank" rel="noopener">Go, cap. 2</a>.</p></div><figure class="fig fig-comparacion" id="02-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Dos respuestas con tiempo de ejecución. A la izquierda, el conteo de referencias de Python y Swift: cada objeto lleva un contador de cuántos lo usan; cuando llega a cero se libera de inmediato, pero dos objetos que se apuntan entre sí nunca llegan a cero. A la derecha, el recolector de Java, Go y JavaScript: parte de las variables vivas, marca todo lo alcanzable y barre el resto cuando decide correr.">
+<defs><marker id="f02d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<rect x="10" y="10" width="430" height="350" rx="8" class="caja"/>
+<rect x="460" y="10" width="430" height="350" rx="8" class="caja"/>
+<text x="225" y="34" class="t t-b" text-anchor="middle">Conteo de referencias (Python, Swift)</text>
+<text x="675" y="34" class="t t-b" text-anchor="middle">Recolector (Java, Go, JavaScript)</text>
+<rect x="40" y="60" width="90" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="85.0" y="82.0" class="t t-s t-b t-mono" text-anchor="middle">variable x</text>
+<rect x="180" y="56" width="100" height="44" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="230.0" y="75.0" class="t t-s t-b" text-anchor="middle">objeto A</text>
+<text x="230.0" y="90.0" class="t t-xs t-m" text-anchor="middle">contador: 2</text>
+<rect x="320" y="60" width="90" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="365.0" y="82.0" class="t t-s t-b t-mono" text-anchor="middle">variable y</text>
+<line x1="130" y1="78" x2="180" y2="78" class="ln" marker-end="url(#f02d4-a)"/>
+<line x1="320" y1="78" x2="280" y2="78" class="ln" marker-end="url(#f02d4-a)"/>
+<rect x="180" y="130" width="100" height="44" rx="8" class="caja" style="fill:var(--card);stroke:var(--warm);stroke-dasharray:3 3"/>
+<text x="230.0" y="149.0" class="t t-s t-b" text-anchor="middle">objeto B</text>
+<text x="230.0" y="164.0" class="t t-xs t-m" text-anchor="middle">contador: 0</text>
+<text x="335" y="150" class="t t-xs k-warm" text-anchor="middle">→ se libera ya</text>
+<rect x="60" y="224" width="100" height="44" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="110.0" y="243.0" class="t t-s t-b" text-anchor="middle">objeto X</text>
+<text x="110.0" y="258.0" class="t t-xs t-m" text-anchor="middle">contador: 1</text>
+<rect x="290" y="224" width="100" height="44" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="340.0" y="243.0" class="t t-s t-b" text-anchor="middle">objeto Y</text>
+<text x="340.0" y="258.0" class="t t-xs t-m" text-anchor="middle">contador: 1</text>
+<line x1="160" y1="236" x2="290" y2="236" class="ln s-warm" marker-end="url(#f02d4-a)"/>
+<line x1="290" y1="258" x2="160" y2="258" class="ln s-warm" marker-end="url(#f02d4-a)"/>
+<text x="225" y="296" class="t t-xs k-warm" text-anchor="middle">X e Y se apuntan entre sí: nunca llegan a 0</text>
+<text x="225" y="314" class="t t-xs t-m" text-anchor="middle">(Python los recoge con un recolector extra de ciclos)</text>
+<text x="225" y="342" class="t t-s t-b" text-anchor="middle">Libera pronto, pero cada objeto paga su contador</text>
+<rect x="490" y="56" width="110" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="545.0" y="71.0" class="t t-s t-b" text-anchor="middle">raíces</text>
+<text x="545.0" y="86.0" class="t t-xs t-m" text-anchor="middle">variables vivas</text>
+<rect x="650" y="56" width="100" height="36" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="700.0" y="78.0" class="t t-s t-b" text-anchor="middle">objeto A</text>
+<rect x="790" y="56" width="80" height="36" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="830.0" y="78.0" class="t t-s t-b" text-anchor="middle">objeto C</text>
+<line x1="600" y1="74" x2="650" y2="74" class="ln" marker-end="url(#f02d4-a)"/>
+<line x1="750" y1="74" x2="790" y2="74" class="ln" marker-end="url(#f02d4-a)"/>
+<rect x="650" y="130" width="100" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line);stroke-dasharray:3 3"/>
+<text x="700.0" y="145.0" class="t t-s t-b" text-anchor="middle">objeto B</text>
+<text x="700.0" y="160.0" class="t t-xs t-m" text-anchor="middle">sin ruta desde raíces</text>
+<rect x="790" y="130" width="80" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line);stroke-dasharray:3 3"/>
+<text x="830.0" y="152.0" class="t t-s t-b" text-anchor="middle">objeto D</text>
+<line x1="870" y1="148" x2="870" y2="148" class="ln"/>
+<text x="675" y="200" class="t t-xs" text-anchor="middle" style="fill:var(--good)">1. marca lo que se alcanza desde las raíces</text>
+<text x="675" y="218" class="t t-xs k-warm" text-anchor="middle">2. barre lo demás (B y D)</text>
+<rect x="540" y="240" width="270" height="44" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="675.0" y="259.0" class="t t-s t-b" text-anchor="middle">pausa</text>
+<text x="675.0" y="274.0" class="t t-xs t-m" text-anchor="middle">el programa espera mientras marca</text>
+<text x="675" y="312" class="t t-xs t-m" text-anchor="middle">Los ciclos no importan: lo que no se alcanza, se va</text>
+<text x="675" y="342" class="t t-s t-b" text-anchor="middle">Libera cuando decide, y a veces pausa</text>
+<text x="450" y="384" class="t t-xs t-m" text-anchor="middle">La explicación completa del recolector está en Compiladores, cap. 13.</text>
+</svg></div><figcaption><b>Dos respuestas con tiempo de ejecución.</b> A la izquierda, el conteo de referencias: cada objeto lleva su contador y se libera en cuanto llega a cero, pero un ciclo (X e Y) nunca llega. A la derecha, el recolector: parte de las variables vivas, marca lo alcanzable y barre el resto cuando decide correr, con una pausa.</figcaption></figure><div class="prose"><p>El primer laboratorio pone la misma tarea en los tres mundos. El de Rust es la ejecución real de <code>examples/cap02_lotes.rs</code>, que corres en la práctica de la terminal más abajo; el de Python se midió con CPython 3.12; el de Java es una <b>simulación</b> (aquí no hay Java instalado y cuándo corre el recolector depende de la máquina y de su configuración).</p></div><div class="lab" id="02-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El mismo programa en Python, Java y Rust: mira en qué momento libera la memoria cada uno</h3></div><p class="hint">Elige el lenguaje y pulsa «Paso» para avanzar por el programa (tres lotes de 30 MB, de ejemplo, que se crean y se usan). La barra de memoria sube al crear y baja al liberar. En Java, tres botones (64, 96 y 128 MB) cambian el tamaño del montículo: con poco espacio el recolector corre pronto y con pausas; con mucho, tarda y la memoria crece. Una casilla agrega un ciclo entre dos objetos y muestra qué hace cada lenguaje con él.</p><style>
+[id="02-lab-1"] .r2l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:6px}
+[id="02-lab-1"] .r2l1-fila{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+[id="02-lab-1"] .r2l1-btns button{font-size:.82rem;padding:5px 10px}
+[id="02-lab-1"] .r2l1-ctl{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+[id="02-lab-1"] .r2l1-ctl label{font:600 .84rem var(--f-body);display:flex;gap:6px;align-items:center}
+[id="02-lab-1"] .r2l1-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:10px}
+[id="02-lab-1"] .r2l1-col{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="02-lab-1"] pre.r2l1-log{margin:0;padding:8px;border-radius:6px;background:var(--paper);border:1px solid var(--line);font:500 .76rem/1.5 var(--f-mono);min-height:15em;white-space:pre-wrap;overflow-wrap:anywhere}
+[id="02-lab-1"] .r2l1-log .r2l1-ult{background:var(--accent-soft);display:block}
+[id="02-lab-1"] .r2l1-log .r2l1-lib{color:var(--good);font-weight:700}
+[id="02-lab-1"] .r2l1-log .r2l1-gc{color:var(--warm);font-weight:700}
+[id="02-lab-1"] svg.r2l1-bar{display:block;width:100%;max-width:640px;height:auto}
+[id="02-lab-1"] .r2l1-bar text{font:600 11px var(--f-mono);fill:var(--ink)}
+[id="02-lab-1"] .r2l1-bar .r2l1-m{font:600 10px var(--f-display);fill:var(--muted)}
+[id="02-lab-1"] .r2l1-vivo{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2}
+[id="02-lab-1"] .r2l1-sin{fill:var(--warm-soft);stroke:var(--warm);stroke-width:2;stroke-dasharray:4 3}
+[id="02-lab-1"] .r2l1-cap{stroke:var(--ink);stroke-width:2;stroke-dasharray:2 3}
+[id="02-lab-1"] .r2l1-pausa{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:99px;background:var(--warm);color:var(--paper);font:700 .72rem var(--f-display);letter-spacing:.08em;vertical-align:middle}
+[id="02-lab-1"] .r2l1-nota{font-size:.9rem;margin:8px 0 0;min-height:2.6em}
+</style>
+<div>
+  <span class="r2l1-rot">1. Elige el lenguaje</span>
+  <div class="btns r2l1-btns" id="r2l1-len" role="group" aria-label="Lenguaje"></div>
+</div>
+<div class="r2l1-ctl" style="margin-top:10px">
+  <span id="r2l1-jv" class="r2l1-fila"><span class="r2l1-rot" style="margin:0">Montículo de Java</span><span class="btns r2l1-btns" id="r2l1-heap" role="group" aria-label="Tamaño del montículo de Java"></span></span>
+  <label><input type="checkbox" id="r2l1-ciclo"> Agregar dos objetos que se apuntan entre sí</label>
+</div>
+<div class="r2l1-cols">
+  <div class="r2l1-col">
+    <span class="r2l1-rot">Lo que imprime el programa</span>
+    <pre class="r2l1-log" id="r2l1-log" aria-label="Salida del programa"></pre>
+  </div>
+  <div class="r2l1-col">
+    <span class="r2l1-rot">Memoria ocupada <span id="r2l1-pausa"></span></span>
+    <svg class="r2l1-bar" id="r2l1-bar" viewBox="0 0 400 130" role="img" aria-label="Barra de memoria ocupada: bloques en uso y bloques sin uso que todavía no se liberaron"></svg>
+    <p class="r2l1-nota" id="r2l1-nota"></p>
+  </div>
+</div>
+<div class="r2l1-fila" style="margin-top:10px">
+  <button type="button" id="r2l1-paso">Paso</button>
+  <button type="button" id="r2l1-atras">Atrás</button>
+  <button type="button" id="r2l1-ini">Iniciar</button>
+  <button type="button" id="r2l1-rei">Reiniciar</button>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r2l1-out"></span></div></div></section>
+<section><h2>La tercera vía de Rust: liberar cuando el dueño sale de alcance</h2><div class="prose"><p>Rust propone otra respuesta: <b>cada valor tiene un único dueño</b>, y cuando el dueño sale de <b>alcance</b> (<i>scope</i>: el trozo de código, entre llaves, donde existe una variable), el valor se libera. No hay contador ni recolector, y el programador no escribe <code>free</code>. Quien decide es el <b>compilador</b>, que mira el programa y escribe la liberación en el sitio exacto: la llave de cierre. Eso vale en el caso normal; si un valor se mueve solo en una rama de un <code>if</code>, el compilador añade una marca en ejecución que decide si liberarlo o no.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en una llave de un casillero compartido, pero con una regla: la llave tiene un solo dueño a la vez. Si se la pasas a otra persona, tú ya no la tienes, y si sales del gimnasio con ella, el casillero se vacía automáticamente. Nadie lleva una cuenta, nadie manda a un empleado a revisar casilleros abandonados: la regla basta para saber siempre quién debe devolver qué, y cuándo.</p></div><div class="prose"><p>Para verlo, el proyecto trae <code>examples/cap02_alcance.rs</code>: un tipo <code>Lote</code> que imprime un mensaje justo cuando se libera, porque Rust permite escribir ese momento (el <b>destructor</b>, <code>Drop</code>, que el capítulo 4 explica). Este es <code>main</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main() {</span>
+<span class="ln">    println!("inicio de main");</span>
+<span class="ln">    let a = Lote::nuevo("A");</span>
+<span class="ln">    {</span>
+<span class="ln">        let b = Lote::nuevo("B");</span>
+<span class="ln">        println!("  dentro del bloque tengo {}", b.nombre);</span>
+<span class="ln">    } // aquí se libera B</span>
+<span class="ln">    println!("después del bloque");</span>
+<span class="ln">    consumir(a); // A se mueve a la función y se libera allí</span>
+<span class="ln">    println!("después de consumir(a)");</span>
+<span class="ln">    let _c = Lote::nuevo("C");</span>
+<span class="ln">    println!("fin de main");</span>
+<span class="ln">} // aquí se libera C</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La función <code>consumir(lote: Lote)</code> recibe el lote por valor e imprime un mensaje; no llama a nada para liberarlo. Con <code>cargo run --example cap02_alcance</code> imprime:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">inicio de main</span>
+<span class="ln">  crea A</span>
+<span class="ln">  crea B</span>
+<span class="ln">  dentro del bloque tengo B</span>
+<span class="ln">  libera B (1 línea)</span>
+<span class="ln">después del bloque</span>
+<span class="ln">  consumir recibe A</span>
+<span class="ln">  libera A (1 línea)</span>
+<span class="ln">después de consumir(a)</span>
+<span class="ln">  crea C</span>
+<span class="ln">fin de main</span>
+<span class="ln">  libera C (1 línea)</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Tres cosas que mirar:</p><ol class="steps"><li><span><b>B se libera en la llave que cierra su bloque</b>, antes de «después del bloque». No hubo ninguna instrucción de liberar en el código de <code>main</code>: el compilador la puso.</span></li><li><span><b>A se libera dentro de <code>consumir</code>, no en <code>main</code>.</b> Al llamar <code>consumir(a)</code>, A <b>se movió</b> (<i>move</i>): cambió de dueño, de <code>main</code> a la función. <code>main</code> ya no puede usar <code>a</code>, y por eso el dueño nuevo es quien lo libera cuando la función termina.</span></li><li><span><b>C se libera al final de <code>main</code></b>, después de «fin de main». Y si hubiera varias variables, se liberan en orden inverso al de creación.</span></li></ol></div><figure class="fig fig-flujo" id="02-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 378" style="min-width:760px" role="img" aria-label="El dueño sale de alcance y la memoria se libera. A la izquierda, el código de main del ejemplo cap02_alcance: se crea A, se abre un bloque donde se crea B, se llama consumir con A y se crea C. A la derecha, la salida real, en orden: crea A, crea B, libera B al cerrar el bloque, consumir recibe A y libera A al cerrar la función, crea C y libera C al cerrar main. Las flechas unen cada llave de cierre con su mensaje de liberación.">
+<defs><marker id="f02d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<rect x="10" y="10" width="440" height="270" rx="8" class="caja"/>
+<text x="26" y="48" class="t t-xs t-m" text-anchor="start">1</text>
+<text x="48" y="48" class="t t-s t-mono" text-anchor="start">fn main() {</text>
+<text x="26" y="78" class="t t-xs t-m" text-anchor="start">2</text>
+<text x="48" y="78" class="t t-s t-mono" text-anchor="start">    let a = Lote::nuevo("A");</text>
+<text x="26" y="108" class="t t-xs t-m" text-anchor="start">3</text>
+<text x="48" y="108" class="t t-s t-mono" text-anchor="start">    {</text>
+<text x="26" y="138" class="t t-xs t-m" text-anchor="start">4</text>
+<text x="48" y="138" class="t t-s t-mono" text-anchor="start">        let b = Lote::nuevo("B");</text>
+<rect x="20" y="150" width="420" height="26" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="26" y="168" class="t t-xs t-m" text-anchor="start">5</text>
+<text x="48" y="168" class="t t-s t-mono" text-anchor="start">    } // sale b</text>
+<rect x="20" y="180" width="420" height="26" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="26" y="198" class="t t-xs t-m" text-anchor="start">6</text>
+<text x="48" y="198" class="t t-s t-mono" text-anchor="start">    consumir(a); // a se mueve</text>
+<text x="26" y="228" class="t t-xs t-m" text-anchor="start">7</text>
+<text x="48" y="228" class="t t-s t-mono" text-anchor="start">    let _c = Lote::nuevo("C");</text>
+<rect x="20" y="240" width="420" height="26" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="26" y="258" class="t t-xs t-m" text-anchor="start">8</text>
+<text x="48" y="258" class="t t-s t-mono" text-anchor="start">} // sale _c</text>
+<text x="230" y="24" class="t t-xs t-m" text-anchor="middle">main</text>
+<rect x="500" y="10" width="390" height="270" rx="8" class="caja"/>
+<text x="695" y="28" class="t t-xs t-m" text-anchor="middle">salida de cap02_alcance</text>
+<rect x="520" y="46" width="350" height="26" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="536" y="63" class="t t-s t-mono" text-anchor="start">  crea A</text>
+<rect x="520" y="78" width="350" height="26" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="536" y="95" class="t t-s t-mono" text-anchor="start">  crea B</text>
+<rect x="520" y="110" width="350" height="26" rx="4" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="536" y="127" class="t t-s t-mono" text-anchor="start">  libera B</text>
+<line x1="500" y1="123" x2="440" y2="163" class="ln s-warm" marker-end="url(#f02d5-a)"/>
+<rect x="520" y="142" width="350" height="26" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="536" y="159" class="t t-s t-mono" text-anchor="start">  consumir recibe A</text>
+<rect x="520" y="174" width="350" height="26" rx="4" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="536" y="191" class="t t-s t-mono" text-anchor="start">  libera A</text>
+<line x1="500" y1="187" x2="440" y2="193" class="ln s-warm" marker-end="url(#f02d5-a)"/>
+<rect x="520" y="206" width="350" height="26" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="536" y="223" class="t t-s t-mono" text-anchor="start">  crea C</text>
+<rect x="520" y="238" width="350" height="26" rx="4" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="536" y="255" class="t t-s t-mono" text-anchor="start">  libera C</text>
+<line x1="500" y1="251" x2="440" y2="253" class="ln s-warm" marker-end="url(#f02d5-a)"/>
+<text x="450" y="316" class="t t-s t-b" text-anchor="middle">Rust escribe el destructor al final de cada alcance: la liberación está en el programa, no en el recolector.</text>
+<text x="450" y="338" class="t t-xs t-m" text-anchor="middle">La línea 6 mueve `a` a `consumir`: se libera dentro de la función, al cerrar su llave, no en main.</text>
+<text x="450" y="358" class="t t-xs t-m" text-anchor="middle">Una variable declarada más tarde se libera antes: se destruye en orden inverso al de creación.</text>
+</svg></div><figcaption><b>El dueño sale de alcance.</b> A la izquierda, <code>main</code> con las tres líneas donde sale un dueño (la llave del bloque de B, la llamada que mueve A y el cierre de <code>main</code>). A la derecha, la salida real, en orden, con una flecha de cada mensaje «libera» a la línea responsable.</figcaption></figure><div class="prose"><p>Lo que Rust impide es lo que lo hace seguro. Si en <code>main</code> intentáramos usar <code>a</code> después de <code>consumir(a)</code> (con <code>println!("{}", a.nombre);</code>), no compila; este es el mensaje real de Rust 1.100.1 (se quitó la última línea, <code>error: aborting due to 1 previous error</code>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0382]: borrow of moved value: `a`</span>
+<span class="ln">  --&gt; examples/cap02_alcance.rs:41:20</span>
+<span class="ln">   |</span>
+<span class="ln">34 |     let a = Lote::nuevo("A");</span>
+<span class="ln">   |         - move occurs because `a` has type `Lote`, which does not implement the `Copy` trait</span>
+<span class="ln">...</span>
+<span class="ln">40 |     consumir(a); // A se mueve a la función y se libera allí</span>
+<span class="ln">   |              - value moved here</span>
+<span class="ln">41 |     println!("{}", a.nombre);</span>
+<span class="ln">   |                    ^^^^^^^^ value borrowed here after move</span>
+<span class="ln">   |</span>
+<span class="ln">note: consider changing this parameter type in function `consumir` to borrow instead if owning the value isn't necessary</span>
+<span class="ln">  --&gt; examples/cap02_alcance.rs:28:19</span>
+<span class="ln">   |</span>
+<span class="ln">28 | fn consumir(lote: Lote) {</span>
+<span class="ln">   |    --------       ^^^^ this parameter takes ownership of the value</span>
+<span class="ln">   |    |</span>
+<span class="ln">   |    in this function</span>
+<span class="ln">note: if `Lote` implemented `Clone`, you could clone the value</span>
+<span class="ln">  --&gt; examples/cap02_alcance.rs:7:1</span>
+<span class="ln">   |</span>
+<span class="ln"> 7 | struct Lote {</span>
+<span class="ln">   | ^^^^^^^^^^^ consider implementing `Clone` for this type</span>
+<span class="ln">...</span>
+<span class="ln">40 |     consumir(a); // A se mueve a la función y se libera allí</span>
+<span class="ln">   |              - you could clone this value</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 26 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Es el mismo error del capítulo anterior (<code>E0382</code>); las dos <code>note:</code> finales sugieren los arreglos (prestar o clonar). Detrás hay una sola idea: el compilador sabe, en cada línea, quién es dueño de qué, y por eso puede escribir la liberación sin equivocarse y prohibir el uso de lo que ya no es tuyo. Cómo lo sabe, con las tres reglas del <b>ownership</b> (<i>ownership</i>, propiedad: quién es dueño de un valor), lo desarrolla el <a href="https://aaramirez.github.io/rust/04-ownership.html" target="_blank" rel="noopener">capítulo 4</a>.</p><p>Mover no copia los datos. Lo ves con <code>cap02_mover.rs</code>, que compara el puntero (la dirección del bloque en el montículo) antes y después:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">longitud 71 bytes, capacidad 71 bytes</span>
+<span class="ln">¿mismo bloque tras mover?    true</span>
+<span class="ln">  dentro de la función: 71 bytes</span>
+<span class="ln">¿mismo bloque tras devolver? true</span>
+<span class="ln">¿mismo bloque tras clonar?   false</span>
+<span class="ln">¿mismo contenido?            true</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Mover (a otra variable o a una función) solo cambia quién es el dueño: el bloque del montículo es el mismo. <b>Clonar</b> (<code>.clone()</code>) sí reserva un bloque nuevo y copia los bytes: es explícito y cuesta. Por eso Rust te lo hace pedir.</p><p>El segundo laboratorio es un visualizador de la memoria, el mismo que usarán los capítulos 4 y 5. A la izquierda va el código con la línea actual resaltada; a la derecha, dos columnas, la pila y el montículo, con flechas de cada variable a su bloque.</p></div><div class="lab" id="02-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Sigue al dueño: mueve un valor entre variables y funciones y mira la línea exacta donde Rust lo libera</h3></div><p class="hint">Elige un programa de la lista y avanza con «Paso» (o «Atrás» para retroceder, o «Iniciar» para que corra solo). En la pila aparecen los marcos de las funciones con sus variables; en el montículo, los bloques, con el dueño marcado. Un valor movido queda tachado en gris («movido») y un bloque liberado se desvanece con su línea. Cambia de programa y compara cuándo se libera cada bloque.</p><style>
+[id="02-lab-2"] .r2l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:6px}
+[id="02-lab-2"] .r2l2-btns button{font-size:.8rem;padding:5px 10px}
+[id="02-lab-2"] .r2l2-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:10px}
+[id="02-lab-2"] .r2l2-col{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="02-lab-2"] pre.r2l2-cod{margin:0;padding:0;background:none;border:0;font:500 .8rem/1.6 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="02-lab-2"] .r2l2-lin{display:block;padding:0 6px;border-radius:4px;border-left:3px solid transparent}
+[id="02-lab-2"] .r2l2-lin i{font-style:normal;color:var(--muted);display:inline-block;width:1.7em}
+[id="02-lab-2"] .r2l2-lin.r2l2-act{background:var(--accent-soft);border-left-color:var(--accent)}
+[id="02-lab-2"] svg.r2l2-mem{display:block;width:100%;max-width:640px;height:auto}
+[id="02-lab-2"] .r2l2-mem text{font:600 11px var(--f-mono);fill:var(--ink)}
+[id="02-lab-2"] .r2l2-mem .r2l2-t{font:700 11px var(--f-display);fill:var(--muted);letter-spacing:.06em}
+[id="02-lab-2"] .r2l2-mem .r2l2-m{font:600 10px var(--f-display);fill:var(--muted)}
+[id="02-lab-2"] .r2l2-mem .r2l2-w{fill:var(--warm)}
+[id="02-lab-2"] .r2l2-marco{fill:var(--paper);stroke:var(--line);stroke-width:1.5}
+[id="02-lab-2"] .r2l2-celda{fill:var(--card);stroke:var(--accent);stroke-width:1.5}
+[id="02-lab-2"] .r2l2-celda.r2l2-mov{stroke:var(--muted);stroke-dasharray:3 3;fill:var(--paper)}
+[id="02-lab-2"] .r2l2-mov-t{fill:var(--muted)!important;text-decoration:line-through}
+[id="02-lab-2"] .r2l2-bloque{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2}
+[id="02-lab-2"] .r2l2-bloque.r2l2-lib{fill:var(--card);stroke:var(--muted);stroke-dasharray:4 3;opacity:.45}
+[id="02-lab-2"] .r2l2-bloque.r2l2-nuevo{animation:r2l2-ap .9s ease-out}
+[id="02-lab-2"] .r2l2-flecha{stroke:var(--accent);stroke-width:2;fill:none}
+@keyframes r2l2-ap{from{opacity:1;stroke:var(--warm)}to{opacity:.45}}
+@media (prefers-reduced-motion:reduce){[id="02-lab-2"] .r2l2-bloque.r2l2-nuevo{animation:none}}
+[id="02-lab-2"] .r2l2-fila{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+</style>
+<div>
+  <span class="r2l2-rot">1. Elige un programa</span>
+  <div class="btns r2l2-btns" id="r2l2-prog" role="group" aria-label="Programas de ejemplo"></div>
+</div>
+<div class="r2l2-cols">
+  <div class="r2l2-col">
+    <span class="r2l2-rot">Código</span>
+    <pre class="r2l2-cod" id="r2l2-cod" aria-label="Código del programa"></pre>
+  </div>
+  <div class="r2l2-col">
+    <span class="r2l2-rot">Memoria</span>
+    <svg class="r2l2-mem" id="r2l2-mem" viewBox="0 0 420 260" role="img" aria-label="La pila con los marcos de las funciones y sus variables, a la izquierda, y el montículo con sus bloques, a la derecha. Una flecha une cada variable dueña con su bloque."></svg>
+  </div>
+</div>
+<div class="r2l2-fila">
+  <button type="button" id="r2l2-paso">Paso</button>
+  <button type="button" id="r2l2-atras">Atrás</button>
+  <button type="button" id="r2l2-ini">Iniciar</button>
+  <button type="button" id="r2l2-rei">Reiniciar</button>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r2l2-out"></span></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Corre los dos programas y cambia el orden en que sale cada dueño</h3></div><p>Necesitas Rust 1.85 o más nuevo y el proyecto <code>analizador-rs</code>; el <a href="https://aaramirez.github.io/rust/01-por-que-rust.html" target="_blank" rel="noopener">capítulo 1</a> explica cómo bajarlo y el <a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">capítulo 3</a>, cómo instalar Rust. Todo se corre desde la carpeta del proyecto, la que tiene <code>Cargo.toml</code>.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap02_alcance</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap02_mover</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap02_lotes</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre <code>cap02_alcance</code> y compara la salida con el programa: ubica la llave que cierra el bloque de B.</span></li><li><span>Abre <code>examples/cap02_alcance.rs</code> y comenta la línea <code>consumir(a);</code> (pon <code>//</code> al principio). Guarda y vuelve a correr <code>cargo run --example cap02_alcance</code>. Rust avisará que <code>a</code> no se usa; ignora el aviso.</span></li><li><span>Descomenta <code>consumir(a);</code> y agrega después de ella la línea <code>println!("{}", a.nombre);</code>. Guarda y corre.</span></li><li><span>Borra esa línea para dejar el programa como estaba.</span></li><li><span>Corre <code>cap02_mover</code> y mira la diferencia entre mover y clonar.</span></li><li><span>Corre <code>cap02_lotes</code> y compara su salida con el primer laboratorio, en la opción de Rust: es la misma. Agrega <code>-- ciclo</code> al final del comando para ver el caso de los dos valores X e Y.</span></li></ol><p><b>Qué observar:</b> en el paso 2, A ya no se libera dentro de <code>consumir</code>: se libera <b>al final de <code>main</code>, después de C</b>, porque las variables se liberan en orden inverso al de creación (la salida termina con <code>libera C (1 línea)</code> y <code>libera A (1 línea)</code>). En el paso 3, el programa <b>no compila</b>: <code>error[E0382]: borrow of moved value: a</code>, porque <code>a</code> se entregó a <code>consumir</code>. En <code>cap02_mover</code>, el bloque es el mismo después de mover y de devolver (<code>true</code>), y distinto después de clonar (<code>false</code>), aunque el contenido sea igual. En <code>cap02_lotes</code>, cada lote se libera al final de su vuelta del bucle (<code>crea A</code>, <code>usa A</code>, <code>libera A</code>, <code>crea B</code>…), sin recolector que espere; con <code>-- ciclo</code>, <code>libera Y</code> sale antes que <code>libera X</code>. Las longitudes no cambian entre máquinas.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Mira el orden de liberación en el Rust Playground</h3></div><p>Usa el <a href="https://play.rust-lang.org/" target="_blank" rel="noopener">Rust Playground</a> (público, gratuito y sin registro). El programa tiene un tipo <code>Lote</code> que avisa cuando se libera.</p><ol class="steps"><li><span>Abre <a href="https://play.rust-lang.org/" target="_blank" rel="noopener">play.rust-lang.org</a>, borra el programa de ejemplo y pega este:</span></li></ol><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">struct Lote(&amp;'static str);</span>
+<span class="ln"></span>
+<span class="ln">impl Drop for Lote {</span>
+<span class="ln">    fn drop(&amp;mut self) {</span>
+<span class="ln">        println!("libera {}", self.0);</span>
+<span class="ln">    }</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">fn main() {</span>
+<span class="ln">    let _a = Lote("A");</span>
+<span class="ln">    let _b = Lote("B");</span>
+<span class="ln">    let c = Lote("C");</span>
+<span class="ln">    println!("antes de soltar C");</span>
+<span class="ln">    drop(c);</span>
+<span class="ln">    println!("fin de main");</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps" start="2" style="counter-reset:st 1"><li><span>Pulsa «Run» y lee la salida de abajo.</span></li><li><span>Cambia <code>drop(c);</code> por <code>let _d = c;</code> y corre otra vez.</span></li><li><span>Cambia <code>let _a</code> por <code>let _</code> (un guion bajo solo, sin nombre) y corre otra vez.</span></li></ol><p><b>Qué observar:</b> la primera corrida imprime <code>antes de soltar C</code>, <code>libera C</code>, <code>fin de main</code>, <code>libera B</code>, <code>libera A</code>: C se liberó cuando tú se lo pediste con <code>drop</code>, y B y A al final, en orden inverso al de creación. Con <code>let _d = c;</code>, C no se libera ahí: se movió a <code>_d</code> y se libera al final, antes que B y A (<code>_d</code> fue la última variable creada). Con <code>let _ = Lote("A");</code> (sin nombre), A se libera <b>de inmediato</b>, antes de <code>antes de soltar C</code>: un valor sin dueño no tiene a dónde ir, y no hay variable que lo mantenga vivo.</p></div></section>
+<section><h2>El costo de cada estrategia: memoria, pausas y esfuerzo del programador</h2><div class="prose"><p>Ninguna es gratis. Cada una paga en un sitio distinto:</p><ul><li><b>A mano (C)</b> no cuesta memoria extra ni pausas, y el programa es tan rápido como lo escribas. Se paga con <b>esfuerzo del programador</b>: cada <code>free</code> en su sitio, y un error en cualquiera es un fallo de seguridad.</li><li><b>Conteo de referencias (Python, Swift)</b> libera pronto y sin sorpresas, pero cada objeto lleva un contador y cada asignación lo actualiza; y los ciclos necesitan ayuda extra.</li><li><b>Recolector (Java, Go, JavaScript)</b> libera sin que el programador haga nada y maneja ciclos, a cambio de <b>pausas</b> y de <b>memoria de holgura</b> (los recolectores suelen necesitar más memoria libre que el mínimo para trabajar sin parar el programa a cada rato). Los recolectores modernos hacen las pausas muy cortas; para casi todo programa de servidor no importan. Importan cuando cada milisegundo cuenta o cuando hay poca memoria.</li><li><b>Dueño (Rust)</b> no tiene pausas ni contadores ni recolector: el programa compilado hace solo lo que escribió el compilador. Se paga con <b>reglas</b>: hay que aprender qué puede mover, prestar y compartir un valor, y el compilador rechaza lo que no cumple. Ese es el costo de la curva de aprendizaje de Rust, y el resto del curso es pagarlo.</li></ul></div><figure class="fig fig-comparacion" id="02-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:760px" role="img" aria-label="El costo de cada estrategia de memoria. Tabla con cuatro filas, a mano en C, conteo de referencias en Python y Swift, recolector en Java, Go y JavaScript, y dueño en Rust, y cuatro columnas: quién libera, cuándo, qué pausas hay y en qué paga. A mano paga con esfuerzo y errores; el conteo paga con un contador por objeto y con los ciclos; el recolector paga con pausas y memoria de holgura; Rust paga con reglas del compilador que hay que aprender.">
+<defs><marker id="f02d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="26" y="30" class="t t-s t-b" text-anchor="start">Estrategia</text>
+<text x="176" y="30" class="t t-s t-b" text-anchor="start">¿Quién libera?</text>
+<text x="356" y="30" class="t t-s t-b" text-anchor="start">¿Cuándo?</text>
+<text x="536" y="30" class="t t-s t-b" text-anchor="start">Pausas</text>
+<text x="676" y="30" class="t t-s t-b" text-anchor="start">Paga con…</text>
+<line x1="10" y1="40" x2="890" y2="40" class="ln"/>
+<rect x="10" y="54" width="880" height="62" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="26" y="89" class="t t-s t-b" text-anchor="start">A mano (C)</text>
+<text x="176" y="89" class="t t-s" text-anchor="start">el programador</text>
+<text x="356" y="89" class="t t-s" text-anchor="start">cuando escribe free</text>
+<text x="536" y="89" class="t t-s" text-anchor="start">ninguna</text>
+<text x="676" y="89" class="t t-s" text-anchor="start">esfuerzo y errores de memoria</text>
+<rect x="10" y="128" width="880" height="62" rx="6" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="26" y="163" class="t t-s t-b" text-anchor="start">Conteo (Python, Swift)</text>
+<text x="176" y="155" class="t t-s" text-anchor="start">el programa, con un</text>
+<text x="176" y="171" class="t t-s" text-anchor="start">contador</text>
+<text x="356" y="163" class="t t-s" text-anchor="start">cuando llega a cero</text>
+<text x="536" y="155" class="t t-s" text-anchor="start">pequeñas y</text>
+<text x="536" y="171" class="t t-s" text-anchor="start">repartidas</text>
+<text x="676" y="155" class="t t-s" text-anchor="start">un contador por objeto y los</text>
+<text x="676" y="171" class="t t-s" text-anchor="start">ciclos</text>
+<rect x="10" y="202" width="880" height="62" rx="6" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="26" y="229" class="t t-s t-b" text-anchor="start">Recolector (Java, Go,</text>
+<text x="26" y="245" class="t t-s t-b" text-anchor="start">JS)</text>
+<text x="176" y="237" class="t t-s" text-anchor="start">el recolector</text>
+<text x="356" y="237" class="t t-s" text-anchor="start">cuando decide correr</text>
+<text x="536" y="229" class="t t-s" text-anchor="start">algunas, cortas o</text>
+<text x="536" y="245" class="t t-s" text-anchor="start">largas</text>
+<text x="676" y="237" class="t t-s" text-anchor="start">pausas y memoria de holgura</text>
+<rect x="10" y="276" width="880" height="62" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="26" y="311" class="t t-s t-b" text-anchor="start">Dueño (Rust)</text>
+<text x="176" y="303" class="t t-s" text-anchor="start">el compilador inserta el</text>
+<text x="176" y="319" class="t t-s" text-anchor="start">drop</text>
+<text x="356" y="311" class="t t-s" text-anchor="start">al salir de alcance</text>
+<text x="536" y="311" class="t t-s" text-anchor="start">ninguna</text>
+<text x="676" y="311" class="t t-s" text-anchor="start">reglas que hay que aprender</text>
+<text x="450" y="366" class="t t-s t-b" text-anchor="middle">Ninguna es gratis: se elige dónde se quiere pagar.</text>
+</svg></div><figcaption><b>Quién libera, cuándo y qué se paga.</b> Cuatro estrategias en filas: a mano (C), conteo de referencias (Python, Swift), recolector (Java, Go, JavaScript) y dueño (Rust). Las columnas dicen quién libera, cuándo, qué pausas hay y con qué se paga. No hay una fila sin costo.</figcaption></figure><figure class="fig fig-flujo" id="02-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:760px" role="img" aria-label="Las tres estrategias de memoria en una línea de tiempo con el momento de liberar. Tres carriles. A mano, en C: el bloque vive hasta que el programador escribe free, que puede ser demasiado pronto, demasiado tarde o nunca. Con recolector, en Java o Go: el bloque queda sin uso pero se libera cuando el recolector decide correr, con una pausa. Con dueño, en Rust: el bloque se libera en la llave de cierre, justo cuando su dueño sale de alcance, sin pausa.">
+<defs><marker id="f02d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="480" y="22" class="t t-xs t-m" text-anchor="middle">tiempo</text>
+<line x1="200" y1="30" x2="860" y2="30" class="ln" marker-end="url(#f02d2-a)"/>
+<text x="20" y="82" class="t t-b" text-anchor="start">A mano</text>
+<text x="20" y="98" class="t t-xs t-m" text-anchor="start">C</text>
+<line x1="200" y1="112" x2="860" y2="112" class="ln" style="stroke-dasharray:2 4"/>
+<text x="20" y="172" class="t t-b" text-anchor="start">Recolector</text>
+<text x="20" y="188" class="t t-xs t-m" text-anchor="start">Java, Go, JavaScript</text>
+<line x1="200" y1="202" x2="860" y2="202" class="ln" style="stroke-dasharray:2 4"/>
+<text x="20" y="262" class="t t-b" text-anchor="start">Dueño</text>
+<text x="20" y="278" class="t t-xs t-m" text-anchor="start">Rust</text>
+<line x1="200" y1="292" x2="860" y2="292" class="ln" style="stroke-dasharray:2 4"/>
+<circle cx="250" cy="90" r="5" class="c-apl"/>
+<text x="250" y="76" class="t t-xs t-m" text-anchor="middle">se pide</text>
+<circle cx="520" cy="90" r="5" class="c-tra"/>
+<text x="520" y="76" class="t t-xs t-m" text-anchor="middle">último uso</text>
+<circle cx="250" cy="180" r="5" class="c-apl"/>
+<text x="250" y="166" class="t t-xs t-m" text-anchor="middle">se pide</text>
+<circle cx="520" cy="180" r="5" class="c-tra"/>
+<text x="520" y="166" class="t t-xs t-m" text-anchor="middle">último uso</text>
+<circle cx="250" cy="270" r="5" class="c-apl"/>
+<text x="250" y="256" class="t t-xs t-m" text-anchor="middle">se pide</text>
+<circle cx="520" cy="270" r="5" class="c-tra"/>
+<text x="520" y="256" class="t t-xs t-m" text-anchor="middle">último uso</text>
+<rect x="250" y="84" width="440" height="12" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<rect x="650" y="70" width="80" height="40" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="690.0" y="87.0" class="t t-s t-b t-mono" text-anchor="middle">free()</text>
+<text x="690.0" y="102.0" class="t t-xs t-m" text-anchor="middle">lo escribe él</text>
+<text x="690" y="130" class="t t-xs k-warm" text-anchor="middle">¿antes de tiempo? uso tras liberar   ·   ¿nunca? fuga</text>
+<rect x="250" y="174" width="540" height="12" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<rect x="520" y="174" width="270" height="12" rx="3" class="caja" style="fill:none;stroke:var(--muted);stroke-dasharray:3 3"/>
+<rect x="790" y="158" width="100" height="44" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="840.0" y="177.0" class="t t-s t-b" text-anchor="middle">recolector</text>
+<text x="840.0" y="192.0" class="t t-xs t-m" text-anchor="middle">pausa</text>
+<text x="655" y="212" class="t t-xs t-m" text-anchor="middle">sin uso, pero aún ocupa memoria</text>
+<rect x="250" y="264" width="330" height="12" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<rect x="580" y="250" width="110" height="40" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="635.0" y="267.0" class="t t-s t-b t-mono" text-anchor="middle">}</text>
+<text x="635.0" y="282.0" class="t t-xs t-m" text-anchor="middle">sale de alcance</text>
+<text x="700" y="275" class="t t-xs t-b" text-anchor="start" style="fill:var(--good)">se libera aquí, sin pausa</text>
+<text x="450" y="336" class="t t-s t-b" text-anchor="middle">Cada estrategia paga en algún lado: esfuerzo, pausas o reglas del compilador.</text>
+<text x="450" y="356" class="t t-xs t-m" text-anchor="middle">El recolector por dentro está en Compiladores, cap. 13.</text>
+</svg></div><figcaption><b>El momento de liberar en cada estrategia.</b> Tres carriles con la misma vida de un bloque: se pide y se usa por última vez. A mano, se libera cuando el programador escribe <code>free</code> (si lo olvida, nunca). Con recolector, queda sin uso pero se libera cuando el recolector corre, con una pausa. Con dueño, se libera en la llave en que sale de alcance, sin pausa.</figcaption></figure><div class="prose"><p>Dos precisiones para no exagerar. Primera: Rust no libera «justo después del último uso» sino al <b>salir de alcance</b>, que es un momento fijo y que puedes leer en el código (y adelantarlo con <code>drop</code>). Segunda: Rust no promete que no haya fugas. Se puede filtrar memoria a propósito (con <code>std::mem::forget</code>) y por error con ciclos de <code>Rc</code>, que se verán en el capítulo 5; lo que Rust promete es que <b>no habrá uso de memoria liberada, liberaciones dobles ni lecturas fuera de rango</b> en código seguro. La fuga es un fallo de recursos, no un agujero de seguridad, y por eso el lenguaje no la rechaza.</p><p>Para el analizador esto se traduce así: leer los 12 MB del registro pide un bloque grande, el dueño es una variable de <code>main</code>, y cuando <code>main</code> termina (o antes, si lo sueltas) el bloque vuelve. Sin <code>free</code>, sin recolector y sin que el programa se detenga a limpiar. Y como el compilador sabe quién es el dueño, también sabe que ninguna otra parte del programa puede guardar una dirección a ese texto más tiempo del que existe, que es lo que permite a <code>Linea</code> tomar prestado el texto original sin copiarlo (capítulo 5).</p></div><div class="ml"><b>En la práctica</b><p><b>Cuándo importa de verdad la diferencia.</b> Un servicio web que atiende peticiones de unos cuantos milisegundos tolera sin problema un recolector moderno: es lo que usan millones de servicios en Java y Go. La diferencia pesa en tres sitios. Donde el tiempo de respuesta debe ser predecible (equipos de red, audio, juegos), porque una pausa se nota. Donde la memoria es poca (dispositivos pequeños) o muy cara (miles de servidores, donde la holgura del recolector se multiplica). Y donde un error de memoria es una falla de seguridad (navegadores, núcleos, controladores). Para todo lo demás, el lenguaje que ya conoces probablemente sea una buena elección.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Cada estrategia de memoria paga en algún lado: en pausas, en esfuerzo o en reglas del compilador.</b> En C tú llamas a <code>free</code> y los errores de memoria son tuyos; Python cuenta referencias y libera pronto pero paga un contador por objeto; Java, Go y JavaScript mandan un recolector que libera cuando decide, con pausas y memoria de holgura; Rust hace dueño a cada valor y libera cuando su dueño sale de alcance, sin recolector y sin pausas, a cambio de reglas que el compilador exige. Mover cambia de dueño sin copiar el bloque del montículo; clonar sí lo copia. El <a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">próximo capítulo</a> presenta las herramientas (<code>rustup</code>, <code>cargo</code>, <code>clippy</code>) con las que se trabaja con ese compilador, y el <a href="https://aaramirez.github.io/rust/04-ownership.html" target="_blank" rel="noopener">cuarto</a> enseña las reglas completas.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué guarda la pila y qué guarda el montículo en un <code>String</code>?</summary><p>La pila guarda tres casillas fijas (puntero, longitud y capacidad); el montículo guarda el bloque con los caracteres.</p></details><details><summary>¿Por qué <code>free</code> es una fuente de errores en C?</summary><p>Porque nadie comprueba que se llame, que se llame una sola vez ni que el puntero no se use después: la responsabilidad es del programador.</p></details><details><summary>¿Cuándo libera Python un objeto y qué le cuesta eso?</summary><p>Cuando su contador de referencias llega a cero, de inmediato; el costo es un contador por objeto y los ciclos, que necesitan un recolector extra.</p></details><details><summary>¿Cuál es el costo principal de un recolector?</summary><p>Que no sabes cuándo libera: puede haber pausas y se necesita memoria de holgura.</p></details><details><summary>¿Cuándo libera Rust un valor?</summary><p>Cuando su dueño sale de alcance (en la llave de cierre), con una llamada que el compilador escribe por ti.</p></details><details><summary>¿Qué pasa con un valor cuando se pasa a una función por valor?</summary><p>Se mueve: la función pasa a ser su dueña y lo libera al terminar; quien lo entregó ya no puede usarlo, y el compilador lo comprueba.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es la fragmentación de memoria y por qué afecta a <code>malloc</code> y no a la pila?<small>Pista: busca «heap fragmentation malloc».</small></li><li>¿Qué es una pausa de «detener el mundo» (<i>stop the world</i>) en un recolector y cómo la reducen los recolectores concurrentes?<small>Pista: busca «stop the world garbage collector pause».</small></li><li>¿Cómo hace Swift el conteo de referencias automático y qué es una referencia débil?<small>Pista: busca «Swift ARC weak reference retain cycle».</small></li><li>¿Qué es RAII (<i>Resource Acquisition Is Initialization</i>) y en qué lenguaje se inventó?<small>Pista: busca «RAII C++ Stroustrup».</small></li><li>¿Cómo se mide cuánta memoria usa un programa mientras corre?<small>Pista: busca «resident set size» y el Administrador de tareas o <code>top</code>.</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html" target="_blank" rel="noopener">El libro de Rust: ¿Qué es la propiedad? <small>la explicación oficial de la pila, el montículo y el ownership, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch15-03-drop.html" target="_blank" rel="noopener">El libro de Rust: Drop <small>el destructor que se llama solo, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/std/mem/fn.drop.html" target="_blank" rel="noopener">Documentación de <code>std::mem::drop</code> <small>para soltar un valor antes de tiempo, en inglés</small></a><a class="vid" href="https://docs.python.org/3/library/gc.html" target="_blank" rel="noopener">Gestión de memoria en Python <small>el recolector de ciclos de CPython (el conteo de referencias va siempre activo), en inglés</small></a><a class="vid" href="https://play.rust-lang.org/" target="_blank" rel="noopener">Rust Playground <small>probar Rust en el navegador</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="02-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const NS="http://www.w3.org/2000/svg";
+  const mk=(n,at)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);return e;};
+  const LOTE=30,PEQ=10,ESC=160;
+  const LENG=[{id:"py",nom:"Python (CPython 3.12, medido)"},{id:"jv",nom:"Java (simulado)"},{id:"rs",nom:"Rust 1.100.1 (medido)"}];
+  let len="rs",heap=64,ciclo=false,i=0,frames=[],timer=null,t0=0;
+
+  function sim(){
+    const objs=[],log=[],fr=[];
+    const usado=()=>objs.reduce((a,o)=>a+o.size,0);
+    const snap=(txt,nota,pausa,cls)=>{if(txt!==null)log.push({t:txt,c:cls||""});fr.push({log:log.slice(),objs:objs.map(o=>({...o})),nota:nota||"",pausa:!!pausa});};
+    const quitar=n=>{const k=objs.findIndex(o=>o.n===n);if(k>=0)objs.splice(k,1);};
+    const jv=len==="jv";
+    let oom=false;
+    function gc(motivo){
+      const muertos=objs.filter(o=>o.st==="sin");
+      muertos.forEach(o=>quitar(o.n));
+      snap("  [recolector] pausa: libera "+(muertos.length?muertos.map(o=>o.n).join(", "):"nada"),"El recolector detuvo el programa un momento. "+motivo,true,"gc");
+    }
+    function pedir(n,size){
+      if(jv&&usado()+size>heap){
+        gc("No cabía el bloque nuevo ("+size+" MB) en un montículo de "+heap+" MB: corrió antes de pedirlo.");
+        if(usado()+size>heap){snap("java.lang.OutOfMemoryError: Java heap space","Lo único que estaba ocupado seguía alcanzable (la variable todavía apuntaba al lote anterior mientras se creaba el nuevo): el recolector no pudo liberar nada.",false,"gc");oom=true;return false;}
+      }
+      objs.push({n:n,size:size,st:"vivo"});return true;
+    }
+    snap("inicio","El programa arranca: no hay nada en memoria.");
+    let prev=null;
+    for(const n of ["A","B","C"]){
+      if(!pedir(n,LOTE))return fr;
+      let nota="Se pidió el lote "+n+" ("+LOTE+" MB).";
+      if(jv&&prev){objs.find(o=>o.n===prev).st="sin";nota+=" El lote "+prev+" ya no es alcanzable desde ninguna variable, pero sigue ocupando memoria hasta que corra el recolector.";}
+      snap("  crea "+n,nota);
+      if(len==="py"&&prev){quitar(prev);snap("  libera "+prev,"Al reasignar la variable, el contador de "+prev+" bajó a cero y Python lo liberó en el acto.",false,"lib");}
+      snap("  usa "+n,"");
+      if(len==="rs"){quitar(n);snap("  libera "+n,"El lote "+n+" sale de alcance al terminar la vuelta del bucle: Rust lo libera aquí, sin que nadie lo pida.",false,"lib");prev=null;}
+      else prev=n;
+    }
+    snap("  fin de trabajo()","La función termina.");
+    if(len==="py"&&prev){quitar(prev);snap("  libera "+prev,"Al salir de la función desapareció la última referencia a "+prev+": se liberó en el acto.",false,"lib");}
+    if(jv&&prev){objs.find(o=>o.n===prev).st="sin";}
+    snap("después de trabajo()",jv?"Los tres lotes ya son basura, pero siguen ocupando memoria (si el recolector no corrió, todavía están ahí).":"");
+    if(ciclo){
+      if(!pedir("X",PEQ))return fr;
+      if(!pedir("Y",PEQ))return fr;
+      snap(len==="rs"?"  crea X e Y":"  crea X e Y, que se apuntan",len==="rs"?"Dos valores con un dueño cada uno: en Rust no hay manera de armar este ciclo con propiedad simple.":"X apunta a Y e Y apunta a X.");
+      if(len==="rs"){quitar("Y");snap("  libera Y","Con propiedad simple no puede haber un ciclo: cada valor tiene un único dueño y Rust los libera en orden inverso al salir.",false,"lib");quitar("X");snap("  libera X","",false,"lib");}
+      else{
+        objs.filter(o=>o.n==="X"||o.n==="Y").forEach(o=>o.st="sin");
+        snap("  fin de ciclo()",len==="py"?"X e Y se apuntan entre sí: cada uno tiene contador 1 y ninguno llega a cero. Quedan sin uso pero sin liberar.":"X e Y no son alcanzables desde ninguna variable. Al recolector no le importa que se apunten entre sí.");
+      }
+      if(len==="py"){quitar("X");quitar("Y");snap("  [recolector de ciclos] libera X, Y","Python tiene un recolector extra solo para ciclos. Corre cuando él decide, no cuando termina la función.",true,"gc");}
+      if(jv){snap("  System.gc()  // solo una sugerencia","En Java, pedir un recolector es una sugerencia: el sistema decide si corre.");gc("A este recolector no le importan los ciclos: lo que no se alcanza desde las variables vivas, se libera (X, Y y lo que hubiera).");}
+      snap("después de ciclo()","");
+    }
+    snap("fin del programa",jv&&objs.length?"El programa termina con "+usado()+" MB ocupados que nadie usa. Se liberan al cerrar el proceso o cuando corra el recolector.":"");
+    return fr;
+  }
+  function leyenda(html){const o=$("#r2l1-out");o.textContent="";const s=document.createElement("span");s.innerHTML=html;o.appendChild(s);}
+  function barra(f){
+    const svg=$("#r2l1-bar");svg.textContent="";
+    const x0=10,w=380,y0=34,h=40,esc=w/ESC;
+    svg.appendChild(mk("rect",{x:x0,y:y0,width:w,height:h,rx:6,fill:"none",stroke:"var(--line)"}));
+    let x=x0;
+    f.objs.forEach(o=>{
+      const ww=o.size*esc;
+      svg.appendChild(mk("rect",{x:x,y:y0,width:ww-2,height:h,rx:4,class:o.st==="vivo"?"r2l1-vivo":"r2l1-sin"}));
+      const t=mk("text",{x:x+(ww-2)/2,y:y0+h/2+4,"text-anchor":"middle"});t.textContent=o.n;svg.appendChild(t);
+      x+=ww;
+    });
+    if(len==="jv"){
+      const cx=x0+heap*esc;
+      svg.appendChild(mk("line",{x1:cx,y1:y0-8,x2:cx,y2:y0+h+8,class:"r2l1-cap"}));
+      const t=mk("text",{x:Math.min(cx,360),y:y0-14,"text-anchor":"middle",class:"r2l1-m"});t.textContent="límite: "+heap+" MB";svg.appendChild(t);
+    }
+    const u=f.objs.reduce((a,o)=>a+o.size,0),s=f.objs.filter(o=>o.st==="sin").reduce((a,o)=>a+o.size,0);
+    const t1=mk("text",{x:x0,y:104,class:"r2l1-m"});t1.textContent="ocupada: "+u+" MB   ·   sin uso y sin liberar: "+s+" MB";svg.appendChild(t1);
+    const t2=mk("text",{x:x0,y:20,class:"r2l1-m"});t2.textContent="0";svg.appendChild(t2);
+    const t3=mk("text",{x:x0+w,y:20,"text-anchor":"end",class:"r2l1-m"});t3.textContent=ESC+" MB";svg.appendChild(t3);
+    const t4=mk("text",{x:x0,y:122,class:"r2l1-m"});t4.textContent="azul: en uso · naranja: basura que aún ocupa lugar (cifras de ejemplo)";svg.appendChild(t4);
+  }
+  function pintar(){
+    $("#r2l1-len").textContent="";
+    LENG.forEach(l=>{const b=document.createElement("button");b.type="button";b.textContent=l.nom;b.setAttribute("aria-pressed",l.id===len?"true":"false");
+      b.addEventListener("click",()=>{len=l.id;reinicio();});$("#r2l1-len").appendChild(b);});
+    $("#r2l1-jv").style.display=len==="jv"?"flex":"none";
+    const hb=$("#r2l1-heap");hb.textContent="";
+    [64,96,128].forEach(v=>{const b=document.createElement("button");b.type="button";b.textContent=v+" MB";b.setAttribute("aria-pressed",v===heap?"true":"false");
+      b.addEventListener("click",()=>{heap=v;reinicio();});hb.appendChild(b);});
+    const f=frames[i];
+    const log=$("#r2l1-log");log.textContent="";
+    f.log.forEach((l,k)=>{const sp=document.createElement("span");sp.className=(k===f.log.length-1?"r2l1-ult ":"")+(l.c==="lib"?"r2l1-lib":l.c==="gc"?"r2l1-gc":"");sp.textContent=l.t+"\n";log.appendChild(sp);});
+    $("#r2l1-pausa").innerHTML=f.pausa?'<span class="r2l1-pausa">PAUSA</span>':"";
+    barra(f);
+    $("#r2l1-nota").textContent=f.nota;
+    $("#r2l1-paso").disabled=i>=frames.length-1;$("#r2l1-atras").disabled=i===0;
+    const L=LENG.find(l=>l.id===len).nom;
+    const simu=len==="jv"?" Es una <b>simulación</b>: el momento exacto en que corre el recolector de Java depende de la máquina y de su configuración.":len==="rs"?" La salida de texto es la real: la imprime <code>cap02_lotes</code> del proyecto (con <code>-- ciclo</code> agrega X e Y).":" La salida de texto es la real (CPython 3.12).";
+    leyenda("<b>"+L+", paso "+i+" de "+(frames.length-1)+".</b> "+(f.nota||"Sigue con «Paso».")+simu);
+  }
+  function parar(){if(timer){cancelAnimationFrame(timer);timer=null;}$("#r2l1-ini").textContent="Iniciar";}
+  function bucle(t){if(!timer)return;if(t-t0>900){t0=t;if(i<frames.length-1){i++;pintar();}else{parar();return;}}timer=requestAnimationFrame(bucle);}
+  function reinicio(){parar();frames=sim();i=0;pintar();}
+  $("#r2l1-paso").addEventListener("click",()=>{parar();if(i<frames.length-1){i++;pintar();}});
+  $("#r2l1-atras").addEventListener("click",()=>{parar();if(i>0){i--;pintar();}});
+  $("#r2l1-rei").addEventListener("click",reinicio);
+  $("#r2l1-ini").addEventListener("click",()=>{if(timer){parar();return;}if(i>=frames.length-1){i=0;pintar();}$("#r2l1-ini").textContent="Pausa";t0=performance.now();timer=requestAnimationFrame(bucle);});
+  $("#r2l1-ciclo").addEventListener("change",e=>{ciclo=e.target.checked;reinicio();});
+  frames=sim();pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="02-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS="http://www.w3.org/2000/svg";
+  const mk=(n,at)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);return e;};
+  // Estado de la memoria con la semántica de Rust: el dueño que sale de alcance libera su bloque.
+  function Estado(){this.frames=[];this.heap=[];}
+  Estado.prototype={
+    top(){return this.frames[this.frames.length-1];},
+    push(fn){this.frames.push({fn:fn,vars:[]});},
+    alloc(id,txt){this.heap.push({id:id,txt:txt,own:"",est:"vivo",lib:0});},
+    blk(id){return this.heap.find(b=>b.id===id);},
+    let(n,h,v){this.top().vars.push({n:n,h:h||null,v:v||"",est:"dueno"});if(h)this.blk(h).own=n;},
+    buscar(n){for(let i=this.frames.length-1;i>=0;i--){const v=this.frames[i].vars.find(x=>x.n===n);if(v)return v;}return null;},
+    mover(de,a){const v=this.buscar(de);v.est="movido";this.let(a,v.h);},
+    marcarMovido(n){this.buscar(n).est="movido";},
+    salir(n,linea){const f=this.top();const k=f.vars.findIndex(x=>x.n===n);const v=f.vars[k];f.vars.splice(k,1);
+      if(v.est==="dueno"&&v.h){const b=this.blk(v.h);b.est="liberado";b.lib=linea;b.own="";}},
+    pop(linea){const f=this.top();for(let k=f.vars.length-1;k>=0;k--)this.salir(f.vars[k].n,linea);this.frames.pop();},
+    clon(){return JSON.parse(JSON.stringify({frames:this.frames,heap:this.heap}));}
+  };
+  const PROG=[
+    {nom:"Alcance y función",
+     cod:['fn consumir(lote: Lote) {','}','fn main() {','    let a = Lote::nuevo("A");','    {','        let b = Lote::nuevo("B");','    }','    consumir(a);','    let c = Lote::nuevo("C");','}'],
+     pasos:[
+      {l:3,n:"<code>main</code> empieza: su marco entra en la pila.",f:s=>s.push("main")},
+      {l:4,n:"<code>Lote::nuevo(\"A\")</code> pide un bloque al montículo y <code>a</code> queda como su dueña.",f:s=>{s.alloc("A",'"A"');s.let("a","A");}},
+      {l:6,n:"Dentro del bloque interior, <code>b</code> es dueña de otro bloque.",f:s=>{s.alloc("B",'"B"');s.let("b","B");}},
+      {l:7,n:"La llave cierra el bloque: <code>b</code> sale de alcance y Rust libera su bloque <b>aquí</b>, en la línea 7.",f:s=>s.salir("b",7)},
+      {l:8,n:"<code>consumir(a)</code> <b>mueve</b> <code>a</code> a la función: se abre un marco nuevo y <code>lote</code> es el dueño. <code>a</code> queda tachada: ya no se puede usar.",f:s=>{s.push("consumir");s.mover("a","lote");}},
+      {l:2,n:"La función termina: <code>lote</code> sale de alcance y libera el bloque de A, que ahora era suyo. Se libera en la línea 2, no en <code>main</code>.",f:s=>s.pop(2)},
+      {l:9,n:"<code>c</code> es dueña de un bloque nuevo.",f:s=>{s.alloc("C",'"C"');s.let("c","C");}},
+      {l:10,n:"<code>main</code> termina: <code>c</code> sale de alcance y se libera. <code>a</code> estaba movida: no libera nada.",f:s=>s.pop(10)}
+     ]},
+    {nom:"Mover a otra variable",
+     cod:['fn main() {','    let a = String::from("pedido");','    let b = a;','    println!("{b}");','}'],
+     pasos:[
+      {l:1,n:"<code>main</code> empieza: su marco entra en la pila.",f:s=>s.push("main")},
+      {l:2,n:"El texto vive en el montículo; <code>a</code> es su dueña.",f:s=>{s.alloc("t",'"pedido"');s.let("a","t");}},
+      {l:3,n:"<code>let b = a</code> <b>mueve</b> el valor: el bloque es el mismo (no se copia nada), solo cambió el dueño. <code>a</code> queda tachada.",f:s=>s.mover("a","b")},
+      {l:4,n:"<code>b</code> es la dueña y se puede usar. Si el programa usara <code>a</code>, el compilador lo rechazaría con el error E0382.",f:s=>{}},
+      {l:5,n:"<code>main</code> termina: <code>b</code> libera el bloque. <code>a</code> no libera nada: ya no era dueña. El bloque se libera <b>una sola vez</b>.",f:s=>s.pop(5)}
+     ]},
+    {nom:"Devolver desde una función",
+     cod:['fn crear() -> String {','    let t = String::from("pedido");','    t','}','fn main() {','    let a = crear();','}'],
+     pasos:[
+      {l:5,n:"<code>main</code> empieza: su marco entra en la pila.",f:s=>s.push("main")},
+      {l:6,n:"<code>main</code> llama a <code>crear</code>: se abre su marco.",f:s=>s.push("crear")},
+      {l:2,n:"<code>t</code> es dueña de un bloque nuevo en el montículo.",f:s=>{s.alloc("t",'"pedido"');s.let("t","t");}},
+      {l:3,n:"La última línea, <code>t</code>, <b>devuelve</b> el valor: sale de la función hacia quien llamó. <code>t</code> queda movida.",f:s=>s.marcarMovido("t")},
+      {l:4,n:"La función termina y su marco se va. <code>t</code> estaba movida, así que <b>no se libera nada</b>: el bloque sigue vivo.",f:s=>s.pop(4)},
+      {l:6,n:"El valor devuelto llega a <code>main</code> y <code>a</code> es su nueva dueña. Es el mismo bloque.",f:s=>s.let("a","t")},
+      {l:7,n:"<code>main</code> termina: <code>a</code> libera el bloque.",f:s=>s.pop(7)}
+     ]},
+    {nom:"Clonar",
+     cod:['fn main() {','    let a = String::from("pedido");','    let b = a.clone();','}'],
+     pasos:[
+      {l:1,n:"<code>main</code> empieza: su marco entra en la pila.",f:s=>s.push("main")},
+      {l:2,n:"<code>a</code> es dueña de un bloque.",f:s=>{s.alloc("t1",'"pedido"');s.let("a","t1");}},
+      {l:3,n:"<code>a.clone()</code> pide un bloque <b>nuevo</b> y copia los bytes: ahora hay dos bloques y dos dueñas, y <code>a</code> sigue siendo válida.",f:s=>{s.alloc("t2",'"pedido" (copia)');s.let("b","t2");}},
+      {l:4,n:"<code>main</code> termina: se liberan las variables en orden inverso al de creación, primero <code>b</code> y después <code>a</code>. Dos bloques, dos liberaciones.",f:s=>s.pop(4)}
+     ]},
+    {nom:"Copiar un entero",
+     cod:['fn main() {','    let n = 5;','    let m = n;','    println!("{n} {m}");','}'],
+     pasos:[
+      {l:1,n:"<code>main</code> empieza: su marco entra en la pila.",f:s=>s.push("main")},
+      {l:2,n:"Un entero es un valor de tamaño fijo: vive entero en la pila, sin montículo.",f:s=>s.let("n",null,"5")},
+      {l:3,n:"<code>let m = n</code> <b>copia</b> el entero: los enteros son <code>Copy</code> y <code>n</code> sigue siendo válida. No hay dueño que cambiar.",f:s=>s.let("m",null,"5")},
+      {l:4,n:"Las dos variables se pueden usar. Mover es para valores con un bloque en el montículo; los simples se copian.",f:s=>{}},
+      {l:5,n:"<code>main</code> termina: el marco se va con sus variables. No había bloques que liberar.",f:s=>s.pop(5)}
+     ]}
+  ];
+  let ip=0,i=0,snaps=[],timer=null,t0=0,maxH=200;
+  function preparar(){
+    const p=PROG[ip];const s=new Estado();snaps=[s.clon()];
+    p.pasos.forEach(x=>{x.f(s);snaps.push(s.clon());});
+    maxH=Math.max(200,...snaps.map(a=>alto(a)));
+  }
+  function alto(e){
+    let ys=34;e.frames.forEach(f=>{ys+=22+Math.max(1,f.vars.length)*26+14;});
+    return Math.max(ys,34+e.heap.length*54)+10;
+  }
+  function dibujar(){
+    const e=snaps[i],ant=i>0?snaps[i-1]:null;
+    const svg=$("#r2l2-mem");svg.textContent="";
+    svg.setAttribute("viewBox","0 0 420 "+maxH);
+    const df=mk("defs",{});const mr=mk("marker",{id:"r2l2-fl",viewBox:"0 0 10 10",refX:"9",refY:"5",markerWidth:"7",markerHeight:"7",orient:"auto"});
+    mr.appendChild(mk("path",{d:"M0 0L10 5L0 10z",fill:"var(--accent)"}));df.appendChild(mr);svg.appendChild(df);
+    const t1=mk("text",{x:98,y:16,"text-anchor":"middle",class:"r2l2-t"});t1.textContent="PILA";svg.appendChild(t1);
+    const t2=mk("text",{x:322,y:16,"text-anchor":"middle",class:"r2l2-t"});t2.textContent="MONTÍCULO";svg.appendChild(t2);
+    const pos={};
+    let y=26;
+    e.frames.forEach((f,fi)=>{
+      const hh=22+Math.max(1,f.vars.length)*26+6;
+      svg.appendChild(mk("rect",{x:8,y:y,width:180,height:hh,rx:8,class:"r2l2-marco"}));
+      const ft=mk("text",{x:16,y:y+15,class:"r2l2-m"});ft.textContent="marco de "+f.fn+"()";svg.appendChild(ft);
+      f.vars.forEach((v,k)=>{
+        const vy=y+22+k*26;
+        const nt=mk("text",{x:18,y:vy+15,class:v.est==="movido"?"r2l2-mov-t":""});nt.textContent=v.n;svg.appendChild(nt);
+        svg.appendChild(mk("rect",{x:88,y:vy+1,width:92,height:22,rx:5,class:"r2l2-celda"+(v.est==="movido"?" r2l2-mov":"")}));
+        const vt=mk("text",{x:134,y:vy+16,"text-anchor":"middle",class:v.est==="movido"?"r2l2-mov-t":""});
+        vt.textContent=v.est==="movido"?"movido":(v.h?"●":v.v);svg.appendChild(vt);
+        if(v.h&&v.est==="dueno")pos[v.n+"@"+fi]={x:180,y:vy+12,h:v.h};
+      });
+      if(!f.vars.length){const vt=mk("text",{x:18,y:y+37,class:"r2l2-m"});vt.textContent="(sin variables)";svg.appendChild(vt);}
+      y+=hh+8;
+    });
+    const by={};
+    e.heap.forEach((b,k)=>{
+      const yy=26+k*54;by[b.id]=yy;
+      const nuevo=b.est==="liberado"&&ant&&ant.heap.find(x=>x.id===b.id&&x.est==="vivo");
+      svg.appendChild(mk("rect",{x:232,y:yy,width:180,height:44,rx:8,class:"r2l2-bloque"+(b.est==="liberado"?" r2l2-lib":"")+(nuevo?" r2l2-nuevo":"")}));
+      const bt=mk("text",{x:242,y:yy+18});bt.textContent=b.txt;svg.appendChild(bt);
+      const bl=mk("text",{x:242,y:yy+34,class:b.est==="liberado"?"r2l2-m r2l2-w":"r2l2-m"});
+      bl.textContent=b.est==="liberado"?"liberado en la línea "+b.lib:"dueño: "+(b.own||"nadie");svg.appendChild(bl);
+    });
+    Object.values(pos).forEach(p=>{
+      const ty=by[p.h]+22;
+      svg.appendChild(mk("path",{d:"M "+p.x+" "+p.y+" C 210 "+p.y+" 212 "+ty+" 231 "+ty,class:"r2l2-flecha","marker-end":"url(#r2l2-fl)"}));
+    });
+  }
+  function leyenda(html){const o=$("#r2l2-out");o.textContent="";const s=document.createElement("span");s.innerHTML=html;o.appendChild(s);}
+  function pintar(){
+    const bp=$("#r2l2-prog");bp.textContent="";
+    PROG.forEach((p,k)=>{const b=document.createElement("button");b.type="button";b.textContent=p.nom;b.setAttribute("aria-pressed",k===ip?"true":"false");
+      b.addEventListener("click",()=>{ip=k;reiniciar();});bp.appendChild(b);});
+    const p=PROG[ip];const paso=i>0?p.pasos[i-1]:null;
+    const cod=$("#r2l2-cod");cod.textContent="";
+    p.cod.forEach((s,k)=>{const sp=document.createElement("span");sp.className="r2l2-lin"+(paso&&paso.l===k+1?" r2l2-act":"");
+      const n=document.createElement("i");n.textContent=String(k+1);sp.appendChild(n);sp.appendChild(document.createTextNode(s));cod.appendChild(sp);});
+    dibujar();
+    $("#r2l2-paso").disabled=i>=snaps.length-1;$("#r2l2-atras").disabled=i===0;
+    leyenda(paso?"<b>Paso "+i+" de "+p.pasos.length+" (línea "+paso.l+").</b> "+paso.n:"<b>Antes de empezar.</b> La memoria está vacía. Pulsa «Paso» para ejecutar la primera línea.");
+  }
+  function parar(){if(timer){cancelAnimationFrame(timer);timer=null;}$("#r2l2-ini").textContent="Iniciar";}
+  function bucle(t){if(!timer)return;if(t-t0>1100){t0=t;if(i<snaps.length-1){i++;pintar();}else{parar();return;}}timer=requestAnimationFrame(bucle);}
+  function reiniciar(){parar();i=0;preparar();pintar();}
+  $("#r2l2-paso").addEventListener("click",()=>{parar();if(i<snaps.length-1){i++;pintar();}});
+  $("#r2l2-atras").addEventListener("click",()=>{parar();if(i>0){i--;pintar();}});
+  $("#r2l2-rei").addEventListener("click",reiniciar);
+  $("#r2l2-ini").addEventListener("click",()=>{if(timer){parar();return;}if(i>=snaps.length-1){i=0;pintar();}$("#r2l2-ini").textContent="Pausa";t0=performance.now();timer=requestAnimationFrame(bucle);});
+  preparar();pintar();
+})();
+</script>
+</body>
+</html>

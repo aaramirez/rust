@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Errores · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="errores">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 08 DE 11</span><h1>Errores con `Result` y el operador `?`</h1><p class="lede">El registro de la noche del incidente tiene líneas rotas: una duración que no es un número, una línea en blanco, un nivel que nadie conoce. Gonzalo Zambrano no quiere que el analizador se caiga con la primera, ni tampoco que las ignore en silencio: quiere saber cuáles son, en qué línea están y qué les pasa. Rust no tiene excepciones; trata un fallo como un valor más, el `Result`, que el compilador obliga a mirar. Este capítulo explica cuándo un error se devuelve y cuándo detiene el programa, cómo el operador `?` lo hace subir sin ruido, cómo se define uno propio, cómo se convierte de un tipo a otro en la frontera entre módulos y cuándo está bien un `unwrap`.</p></header>
+<section><h2>Recuperable o irrecuperable: <code>Result</code> frente a <code>panic!</code></h2><div class="prose"><p>El analizador de Gonzalo ya sabe leer una línea. Pero el archivo <code>registros/danado.log</code> (la muestra con cuatro líneas dañadas: un estado HTTP (<i>HyperText Transfer Protocol</i>, el protocolo de la web) escrito con una letra, una línea vacía, un nivel inventado y una línea cortada) le plantea una pregunta que el capítulo 6 solo dejó planteada: ¿qué debe pasar cuando una línea no se puede leer? Hay dos respuestas muy distintas, y Rust las separa desde el diseño del lenguaje.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una <b>cocina</b> donde se acaba la sal a mitad de una receta. Si el cocinero puede resolverlo, avisa «se acabó la sal» y quien dirige decide: usar otra, mandar a comprar o cambiar el menú. Eso es un error <b>recuperable</b>. Pero si se incendia la freidora, nadie decide nada: se corta el gas y se evacua. Eso es un error <b>irrecuperable</b>. Los lenguajes con excepciones usan el mismo mecanismo para las dos cosas; Rust usa <b>dos mecanismos distintos</b>, y el programador elige.</p></div><div class="prose"><p>Un <b>error recuperable</b> es uno que quien llama puede manejar: el archivo no existe, la red se cayó, una línea está dañada. Para esos, Rust devuelve un <code>Result&lt;T, E&gt;</code>: una <b>enumeración</b> (<i>enum</i>, el tipo con variantes del capítulo 6) de dos caras, <code>Ok(T)</code> con el valor si todo salió bien y <code>Err(E)</code> con el error si no. No es una excepción que vuela por encima del código: es un valor que la función devuelve, como cualquier otro, y que <b>hay que abrir para llegar al contenido</b>. Si ignoras uno, el compilador avisa:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">warning: unused `Result` that must be used</span>
+<span class="ln"> --&gt; n.rs:3:5</span>
+<span class="ln">  |</span>
+<span class="ln">3 |     fs::read_to_string("registros/muestra.log");</span>
+<span class="ln">  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^</span>
+<span class="ln">  |</span>
+<span class="ln">  = note: this `Result` may be an `Err` variant, which should be handled</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Un <b>error irrecuperable</b> es un error del programador o un estado que nunca debió existir: pedir el elemento 11 de una lista de 3, abrir un <code>None</code> que se creía lleno. Para esos está <code>panic!</code>, el <b>pánico</b> (<i>panic</i>): el programa imprime un mensaje con el lugar del fallo, <b>desenrolla la pila</b> (<i>unwinding</i>: va liberando cada función por la que pasó, llamando a sus destructores) y el hilo termina. En un programa de un solo hilo, termina el programa, con <b>código de salida</b> (<i>exit code</i>, el número con que un programa le dice al sistema cómo terminó: 0 es éxito) 101:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">thread 'main' (33064) panicked at n.rs:10:74:</span>
+<span class="ln">index out of bounds: the len is 3 but the index is 11</span>
+<span class="ln">note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>(El número entre paréntesis y la posición cambian en cada corrida.) Si defines <code>panic = "abort"</code> en el perfil de <code>Cargo.toml</code>, el programa se detiene sin desenrollar la pila: es más pequeño y más rápido, a costa de no liberar nada.</p></div><figure class="fig fig-comparacion" id="08-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:738px" role="img" aria-label="Dos clases de error en Rust. A la izquierda, recuperable: Result&lt;T, E&gt; es una caja con dos caras, Ok con el valor o Err con el error, y quien llama decide qué hacer: reintentar, avisar o seguir; por ejemplo, el archivo no existe o una línea está dañada. A la derecha, irrecuperable: panic! desenrolla la pila y el hilo termina con un mensaje; por ejemplo, un unwrap sobre None, un índice fuera de rango o un error del programador. Abajo, la regla: si quien llama puede hacer algo útil, Result; si es un error del programador o un estado que no debería existir, panic!.">
+<defs>
+<marker id="f08d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f08d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f08d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f08d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<path d="M450 20V330" class="ln ln-d"/>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start" >RECUPERABLE: Result&lt;T, E&gt;</text>
+<text x="470" y="24" class="t t-xs t-m" text-anchor="start" >IRRECUPERABLE: panic!</text>
+<rect x="40" y="46" width="170" height="70" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="125.0" y="77.0" class="t t-s t-mono t-b" text-anchor="middle" >Ok(valor)</text>
+<text x="125.0" y="93.0" class="t t-s" text-anchor="middle" >salió bien</text>
+<rect x="230" y="46" width="170" height="70" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+<text x="315.0" y="77.0" class="t t-s t-mono t-b" text-anchor="middle" >Err(error)</text>
+<text x="315.0" y="93.0" class="t t-s" text-anchor="middle" >salió mal</text>
+<text x="220" y="140" class="t t-s t-m" text-anchor="middle" >una sola caja, dos caras: el compilador obliga a mirar las dos</text>
+<rect x="40" y="160" width="360" height="70" rx="8" class="caja"/>
+<text x="220.0" y="191.0" class="t t-s" text-anchor="middle" >Quien llama decide: reintentar,</text>
+<text x="220.0" y="207.0" class="t t-s" text-anchor="middle" >avisar, usar otro valor o seguir.</text>
+<rect x="40" y="246" width="360" height="70" rx="8" class="c-apl"/>
+<text x="220.0" y="277.0" class="t t-s" text-anchor="middle" >Ejemplos: el archivo no existe,</text>
+<text x="220.0" y="293.0" class="t t-s" text-anchor="middle" >una línea está dañada, la red cae.</text>
+<rect x="480" y="46" width="180" height="70" rx="8" class="c-red"/>
+<text x="570.0" y="77.0" class="t t-s t-mono t-b" text-anchor="middle" >panic!("…")</text>
+<text x="570.0" y="93.0" class="t t-xs t-m" text-anchor="middle" >o unwrap() sobre None</text>
+<path d="M660 81H700" class="ln" marker-end="url(#f08d1-a)" style="stroke-width:2"/>
+<rect x="704" y="46" width="176" height="70" rx="8" class="caja"/>
+<text x="792.0" y="77.0" class="t t-s" text-anchor="middle" >se desenrolla</text>
+<text x="792.0" y="93.0" class="t t-s" text-anchor="middle" >la pila</text>
+<path d="M792 116V160" class="ln" marker-end="url(#f08d1-a)" style="stroke-width:2"/>
+<rect x="480" y="162" width="400" height="56" rx="8" class="caja"/>
+<text x="680.0" y="186.0" class="t t-s t-mono" text-anchor="middle" >el hilo termina con un mensaje y su posición:</text>
+<text x="680.0" y="202.0" class="t t-s t-mono" text-anchor="middle" >thread 'main' panicked at …</text>
+<rect x="480" y="246" width="400" height="70" rx="8" class="c-red"/>
+<text x="680.0" y="277.0" class="t t-s" text-anchor="middle" >Ejemplos: un índice fuera de rango,</text>
+<text x="680.0" y="293.0" class="t t-s" text-anchor="middle" >un unwrap que no debía fallar, un bug.</text>
+<rect x="20" y="346" width="860" height="56" rx="8" class="caja"/>
+<text x="450.0" y="378.0" class="t t-s" text-anchor="middle" >¿Quien llama puede hacer algo útil con el error?  Sí → Result.   ¿Es un error del programador o un estado que no debería existir?  → panic!</text>
+</svg></div><figcaption><b>Dos clases de error.</b> A la izquierda, <code>Result&lt;T, E&gt;</code>: una caja con dos caras, <code>Ok</code> y <code>Err</code>, y quien llama decide qué hacer. A la derecha, <code>panic!</code>: se desenrolla la pila y el hilo termina con un mensaje. Abajo, la pregunta que decide: ¿puede quien llama hacer algo útil con el error?</figcaption></figure><div class="prose"><p>Como regla: <b>si el error se puede esperar, es un <code>Result</code>; si es un bug, es un pánico.</b> Una línea dañada en un registro se puede esperar: los archivos de log se cortan a medias, los discos fallan. Por eso <code>leer_linea</code> devuelve <code>Result&lt;Linea, ErrorDeLinea&gt;</code> y nunca entra en pánico. En cambio, un índice fuera de rango en el código del propio analizador es un bug que hay que arreglar, no manejar, y un pánico lo deja a la vista.</p><p>Si vienes de <b>Python</b>, <b>Java</b> o <b>JavaScript</b>, hay una diferencia de fondo: allá casi todo se resuelve con excepciones (<code>try</code>/<code>except</code>, <code>try</code>/<code>catch</code>), que <b>no aparecen en la firma de la función</b> (en Java, las excepciones verificadas sí, y son lo más parecido). En Rust, el tipo de retorno dice que la función puede fallar y cómo. Y si vienes de <b>Go</b>, el parecido es grande: <code>Result</code> es la versión del compilador del <code>if err != nil</code>, con la diferencia de que no puedes olvidarte de mirarlo. La comparación de fondo entre las excepciones y este patrón está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/07-manejo-de-errores.html" target="_blank" rel="noopener">Ingeniería de software, capítulo 7</a>.</p><p>Un último detalle del lenguaje: <code>Option&lt;T&gt;</code> (el «hay o no hay» del capítulo 6) y <code>Result</code> se llevan bien. <code>.ok_or("falta")</code> convierte un <code>Option</code> en un <code>Result</code>, y <code>.ok()</code> hace el camino inverso, descartando el error (es lo que hizo el capítulo 7 con <code>filter_map(|l| leer_linea(l).ok())</code>: ignoró en silencio las líneas ilegibles, justo lo que Gonzalo no quiere).</p></div></section>
+<section><h2>El operador <code>?</code>: propagar sin escribir cada <code>match</code></h2><div class="prose"><p>Para abrir un <code>Result</code> se usa <code>match</code>, como con cualquier enum. Así se contarían las líneas de un archivo sin ayuda:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn contar_lineas(ruta: &amp;str) -&gt; Result&lt;usize, std::io::Error&gt; {</span>
+<span class="ln">    let texto = match std::fs::read_to_string(ruta) {</span>
+<span class="ln">        Ok(v) =&gt; v,</span>
+<span class="ln">        Err(e) =&gt; return Err(e),</span>
+<span class="ln">    };</span>
+<span class="ln">    Ok(texto.lines().count())</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El <code>match</code> hace lo mismo cada vez: si salió bien, sigue con el valor; si salió mal, <b>devuelve el error a quien llamó</b>. Cuando una función hace diez cosas que pueden fallar, son diez <code>match</code> iguales. El operador <b><code>?</code></b> resume los cuatro renglones en uno:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let texto = std::fs::read_to_string(ruta)?;</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Si el resultado es <code>Ok(v)</code>, el <code>?</code> entrega <code>v</code> y la función sigue. Si es <code>Err(e)</code>, la función <b>termina en ese punto</b> y devuelve el error (después de convertirlo, como se ve más adelante). Es el <code>if err != nil { return err }</code> de Go en un solo carácter, y a diferencia de una excepción, <b>se ve</b> en el código: cada <code>?</code> marca un lugar donde la función puede salir.</p></div><figure class="fig fig-flujo" id="08-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:738px" role="img" aria-label="El operador ? paso a paso. La expresión fs::read_to_string(ruta)? devuelve un Result. Si es Ok(v), el valor v sigue y se asigna a texto. Si es Err(e), la función termina en ese punto y devuelve Err(From::from(e)): el error se convierte con el trait From al tipo de error de la función y quien llama lo recibe. Abajo a la izquierda, el match que el ? ahorra escribir.">
+<defs>
+<marker id="f08d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f08d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f08d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f08d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="20" y="120" width="250" height="56" rx="8" class="c-apl"/>
+<text x="145.0" y="152.0" class="t t-s t-mono t-b" text-anchor="middle" >fs::read_to_string(ruta)?</text>
+<path d="M270 148H320" class="ln" marker-end="url(#f08d2-a)" style="stroke-width:2"/>
+<rect x="324" y="120" width="150" height="56" rx="8" class="caja" style="stroke-width:2"/>
+<text x="399.0" y="152.0" class="t t-s t-mono t-b" text-anchor="middle" >¿Ok o Err?</text>
+<path d="M474 134L540 84" class="ln" marker-end="url(#f08d2-g)" style="stroke-width:2;stroke:var(--good)"/>
+<path d="M474 162L540 232" class="ln" marker-end="url(#f08d2-w)" style="stroke-width:2;stroke:var(--warm)"/>
+<rect x="544" y="50" width="336" height="70" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="712.0" y="73.0" class="t t-s t-mono t-b" text-anchor="middle" >Ok(v)</text>
+<text x="712.0" y="89.0" class="t t-s" text-anchor="middle" >v sigue: texto = v</text>
+<text x="712.0" y="105.0" class="t t-s t-m" text-anchor="middle" >la función continúa</text>
+<rect x="544" y="200" width="336" height="70" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+<text x="712.0" y="223.0" class="t t-s t-mono t-b" text-anchor="middle" >Err(e)</text>
+<text x="712.0" y="239.0" class="t t-s t-mono" text-anchor="middle" >return Err(From::from(e))</text>
+<text x="712.0" y="255.0" class="t t-s t-m" text-anchor="middle" >la función termina aquí</text>
+<path d="M712 270V310" class="ln" marker-end="url(#f08d2-w)" style="stroke-width:2;stroke:var(--warm)"/>
+<rect x="544" y="312" width="336" height="44" rx="8" class="c-red"/>
+<text x="712.0" y="338.0" class="t t-s" text-anchor="middle" >quien llamó recibe el Err, ya convertido</text>
+<rect x="20" y="206" width="480" height="100" rx="8" class="caja"/>
+<text x="34" y="228.5" class="t t-s t-mono" text-anchor="start" >let texto = match fs::read_to_string(ruta) {</text>
+<text x="34" y="249.5" class="t t-s t-mono" text-anchor="start" >    Ok(v) =&gt; v,</text>
+<text x="34" y="270.5" class="t t-s t-mono" text-anchor="start" >    Err(e) =&gt; return Err(From::from(e)),</text>
+<text x="34" y="291.5" class="t t-s t-m" text-anchor="start" >};   ← lo que el ? ahorra escribir</text>
+<rect x="20" y="372" width="860" height="34" rx="8" class="caja"/>
+<text x="450.0" y="393.0" class="t t-s t-m" text-anchor="middle" >El ? solo funciona en una función que devuelve Result (u Option): si no, el compilador lo rechaza con el error E0277.</text>
+</svg></div><figcaption><b>El operador <code>?</code> paso a paso.</b> La expresión <code>fs::read_to_string(ruta)?</code> devuelve un <code>Result</code>. Si es <code>Ok(v)</code>, <code>v</code> sigue y la función continúa. Si es <code>Err(e)</code>, la función termina ahí y devuelve <code>Err(From::from(e))</code>: el error ya convertido al tipo de error de la función. A la izquierda, el <code>match</code> que el <code>?</code> ahorra escribir.</figcaption></figure><div class="prose"><p>El <code>?</code> solo funciona dentro de una función que devuelve <code>Result</code> (o <code>Option</code>). Esto es lo primero con lo que tropieza quien empieza, en <code>main</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0277]: the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)</span>
+<span class="ln"> --&gt; d.rs:4:60</span>
+<span class="ln">  |</span>
+<span class="ln">3 | fn main() {</span>
+<span class="ln">  | --------- this function should return `Result` or `Option` to accept `?`</span>
+<span class="ln">4 |     let texto = fs::read_to_string("registros/muestra.log")?;</span>
+<span class="ln">  |                                                            ^ cannot use the `?` operator in a function that returns `()`</span>
+<span class="ln">  |</span>
+<span class="ln">help: consider adding return type</span>
+<span class="ln">  |</span>
+<span class="ln">3 ~ fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El mensaje trae la corrección: que <code>main</code> devuelva un <code>Result</code>. Un <code>main</code> puede devolver <code>Result&lt;(), E&gt;</code>: si devuelve <code>Err</code>, el programa imprime <code>Error: </code> seguido del error en formato <code>Debug</code> y termina con código 1, sin pánico. Es exactamente lo que un programa de línea de comandos quiere, y es la regla del proyecto: <b><code>main</code> devuelve <code>Result</code> y usa <code>?</code></b>. <code>cap08_errores -- fallar</code> lo muestra con la línea dañada de siempre:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">Error: línea 5</span>
+<span class="ln"></span>
+<span class="ln">Caused by:</span>
+<span class="ln">    estado HTTP inválido: "5O3"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>También puede usarse <code>?</code> con <code>Option</code>: dentro de una función que devuelve <code>Option</code>, un <code>None</code> hace que la función devuelva <code>None</code> en ese punto. La función <code>mayor</code> del capítulo 7 empezaba con <code>let mut mejor = iter.next()?;</code> para ese fin.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Un <code>?</code> mal puesto, en el Rust Playground</h3></div><p>Abre el <a href="https://play.rust-lang.org/" target="_blank" rel="noopener">Rust Playground</a> (público, gratuito y sin cuenta) y pega este programa, que lee un archivo desde <code>main</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">use std::fs;</span>
+<span class="ln"></span>
+<span class="ln">fn main() {</span>
+<span class="ln">    let texto = fs::read_to_string("registros/muestra.log")?;</span>
+<span class="ln">    println!("{}", texto.lines().count());</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps"><li><span>Pulsa <b>Run</b>. Lee el error completo.</span></li><li><span>Cambia la firma por <code>fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {</code> y agrega <code>Ok(())</code> como última línea de <code>main</code>. Pulsa <b>Run</b> otra vez.</span></li><li><span>En el menú <b>Tools</b>, prueba <b>Clippy</b> (el revisor que avisa de errores comunes) y <b>Rustfmt</b> (el formateador de código) sobre el programa que compiló.</span></li></ol><p><b>Qué observar:</b> el primer intento falla con <code>E0277</code>, «the <code>?</code> operator can only be used in a function that returns <code>Result</code> or <code>Option</code>», y el compilador te sugiere el cambio. Con la firma corregida el programa compila, y como el Playground no tiene ese archivo, termina con <code>Error: Os { code: 2, kind: NotFound, ... }</code> (el texto exacto depende del sistema donde corre): <code>main</code> devolvió un <code>Err</code> y el programa salió con ese mensaje, sin pánico. Eso es lo que significa «el error subió hasta <code>main</code>».</p></div></section>
+<section><h2>Errores propios y el trait <code>Error</code></h2><div class="prose"><p><code>ErrorDeLinea</code>, el tipo que usa <code>leer_linea</code>, es un enum con <b>un caso por cada cosa que puede estar mal</b>. Así quedó en <code>src/lib.rs</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">#[derive(Debug, Clone, PartialEq, Eq)]</span>
+<span class="ln">pub enum ErrorDeLinea {</span>
+<span class="ln">    Vacia,</span>
+<span class="ln">    FaltaCampo(&amp;'static str),</span>
+<span class="ln">    NivelDesconocido(String),</span>
+<span class="ln">    EstadoInvalido(String),</span>
+<span class="ln">    DuracionInvalida(String),</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">impl fmt::Display for ErrorDeLinea {</span>
+<span class="ln">    fn fmt(&amp;self, f: &amp;mut fmt::Formatter&lt;'_&gt;) -&gt; fmt::Result {</span>
+<span class="ln">        match self {</span>
+<span class="ln">            ErrorDeLinea::Vacia =&gt; write!(f, "línea vacía"),</span>
+<span class="ln">            ErrorDeLinea::FaltaCampo(campo) =&gt; write!(f, "falta el campo {campo}"),</span>
+<span class="ln">            ErrorDeLinea::NivelDesconocido(t) =&gt; write!(f, "nivel desconocido: {t:?}"),</span>
+<span class="ln">            ErrorDeLinea::EstadoInvalido(t) =&gt; write!(f, "estado HTTP inválido: {t:?}"),</span>
+<span class="ln">            ErrorDeLinea::DuracionInvalida(t) =&gt; write!(f, "duración inválida: {t:?}"),</span>
+<span class="ln">        }</span>
+<span class="ln">    }</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">impl std::error::Error for ErrorDeLinea {}</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 22 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Hay tres piezas, y cada una responde a una pregunta. <code>Debug</code> (derivado, como en el capítulo 7) es para el programador: <code>EstadoInvalido("5O3")</code>. <code>Display</code> es para la persona que lee el mensaje: «estado HTTP inválido: "5O3"». Y el <b>trait <code>Error</code></b> (<code>std::error::Error</code>) es la marca que dice «esto es un error»: no obliga a escribir nada (el cuerpo está vacío), pero exige que el tipo tenga <code>Debug</code> y <code>Display</code>, y a cambio ofrece un método opcional, <code>source()</code>, que devuelve <b>la causa</b> de un error, otro error más profundo. Gracias a esa cadena, un informe puede decir «no se pudo leer el registro» y, debajo, «porque el archivo no existe».</p><p>Un buen enum de errores tiene tres cualidades: cada variante es <b>un caso que quien llama podría querer distinguir</b> (reintentar un <code>Io</code>, descartar una <code>Vacia</code>), el mensaje de <code>Display</code> <b>no repite</b> lo que ya dice la causa, y los datos que lleva (<code>"5O3"</code>) son los que hacen falta para entenderlo. Con la muestra dañada, <code>leer_linea</code> da exactamente estos errores:</p><div class="tbl"><table><thead><tr><th>Línea</th><th>Contenido</th><th>Error</th></tr></thead><tbody><tr><td>5</td><td><code>… ERROR pedidos POST /api/v1/pedidos 5O3 2003ms</code></td><td><code>EstadoInvalido("5O3")</code> (una letra O en vez de cero)</td></tr><tr><td>6</td><td>(vacía)</td><td><code>Vacia</code></td></tr><tr><td>8</td><td><code>… FATAL pedidos GET /api/v1/pedidos 503 2001ms</code></td><td><code>NivelDesconocido("FATAL")</code></td></tr><tr><td>9</td><td><code>2026-11-27T19:40:06-05:00 INFO</code></td><td><code>FaltaCampo("servicio")</code></td></tr></tbody></table></div><p>Y como un tipo de error ya implementa <code>std::error::Error</code>, cabe en cualquier lugar donde se espere «un error cualquiera»: <code>Box&lt;dyn Error&gt;</code> (el <code>dyn</code> del capítulo 7) guarda cualquiera, y es lo que usa <code>main</code> en el mensaje de arriba. Si olvidas el <code>impl Error</code>, el compilador lo pide: «the trait bound <code>E: std::error::Error</code> is not satisfied».</p></div></section>
+<section><h2>Convertir errores con <code>From</code></h2><div class="prose"><p>El analizador no solo lee líneas: lee un <b>archivo</b>. Y un archivo puede fallar de dos maneras distintas: el sistema operativo puede no encontrarlo (<code>std::io::Error</code>) o una línea puede estar dañada (<code>ErrorDeLinea</code>). Una función que hace las dos cosas devuelve <b>un solo tipo de error</b>, y cada fallo tiene que convertirse a él.</p><p>Esa conversión es lo que el <code>?</code> hace en silencio: cuando propaga un <code>Err(e)</code>, lo pasa por <b><code>From::from(e)</code></b> para dejarlo del tipo de error de la función. Basta con escribir el <code>impl From</code>. Este es del ejemplo <code>cap08_errores</code>, a mano:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">enum ErrorManual {</span>
+<span class="ln">    Archivo(io::Error),</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">impl From&lt;io::Error&gt; for ErrorManual {</span>
+<span class="ln">    fn from(e: io::Error) -&gt; ErrorManual {</span>
+<span class="ln">        ErrorManual::Archivo(e)</span>
+<span class="ln">    }</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">fn contar_lineas(ruta: &amp;str) -&gt; Result&lt;usize, ErrorManual&gt; {</span>
+<span class="ln">    let texto = fs::read_to_string(ruta)?; // el ? convierte el error</span>
+<span class="ln">    Ok(texto.lines().count())</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Sin el <code>impl From</code>, el compilador lo pide con un mensaje que explica el mecanismo:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0277]: `?` couldn't convert the error to `ErrorPropio`</span>
+<span class="ln"> --&gt; e.rs:9:41</span>
+<span class="ln">  |</span>
+<span class="ln">8 | fn contar(ruta: &amp;str) -&gt; Result&lt;usize, ErrorPropio&gt; {</span>
+<span class="ln">  |                          -------------------------- expected `ErrorPropio` because of this</span>
+<span class="ln">9 |     let texto = fs::read_to_string(ruta)?;</span>
+<span class="ln">  |                 ------------------------^ the trait `From&lt;std::io::Error&gt;` is not implemented for `ErrorPropio`</span>
+<span class="ln">  |</span>
+<span class="ln">note: `ErrorPropio` needs to implement `From&lt;std::io::Error&gt;`</span>
+<span class="ln">  = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cuando la conversión <b>necesita datos que el error original no trae</b>, como el número de línea, no basta con un <code>From</code>: se usa <code>.map_err(...)</code>, que transforma el error de un <code>Result</code> y deja el valor intacto. En el analizador, la función estricta sabe en qué línea va, y <code>leer_linea</code> no:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">for (i, linea) in texto.lines().enumerate() {</span>
+<span class="ln">    let leida = leer_linea(linea).map_err(|fuente| ErrorDeArchivo::Linea {</span>
+<span class="ln">        numero: i + 1,</span>
+<span class="ln">        fuente,</span>
+<span class="ln">    })?;</span>
+<span class="ln">    resumen.agregar(&amp;Ok(leida));</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada capa agrega lo que <b>ella</b> sabe: <code>leer_linea</code> sabe qué está mal en el texto; <code>analizar_estricto</code> sabe en qué línea; <code>main</code> sabe qué quería el usuario. Ese es el sentido de la regla de este capítulo: los errores se <b>convierten en la frontera entre módulos</b>, y cada frontera lo enriquece. Un error de más abajo nunca se pierde, porque se guarda como causa.</p></div><figure class="fig fig-arquitectura" id="08-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:738px" role="img" aria-label="El error sube desde donde nace hasta main y cambia de forma en cada frontera. Abajo, leer_linea no entiende el estado 5O3 y devuelve ErrorDeLinea::EstadoInvalido(&quot;5O3&quot;). En el medio, analizar_estricto sabe en qué línea va: con map_err y el operador ? lo convierte en ErrorDeArchivo::Linea con numero 5, cuyo mensaje es «línea 5» y cuya causa es el error de abajo. Arriba, main, que devuelve anyhow::Result, convierte el error con el operador ? y, como main devuelve Err, el programa imprime «Error: línea 5», la causa y termina con código 1.">
+<defs>
+<marker id="f08d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f08d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f08d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f08d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start" >FUNCIÓN</text>
+<text x="300" y="24" class="t t-xs t-m" text-anchor="start" >EL ERROR QUE LLEGA</text>
+<text x="640" y="24" class="t t-xs t-m" text-anchor="start" >QUÉ HACE LA FUNCIÓN</text>
+<rect x="20" y="40" width="240" height="100" rx="8" class="c-apl"/>
+<text x="140.0" y="94.0" class="t t-s t-mono t-b" text-anchor="middle" >main()</text>
+<rect x="290" y="40" width="330" height="100" rx="8" class="caja"/>
+<text x="455.0" y="82.0" class="t t-s t-mono" text-anchor="middle" >anyhow::Error</text>
+<text x="455.0" y="106.0" class="t t-s t-m" text-anchor="middle" >«línea 5», causa: «estado HTTP inválido…»</text>
+<rect x="650" y="40" width="230" height="100" rx="8" class="caja"/>
+<text x="765.0" y="86.0" class="t t-s" text-anchor="middle" >el ? lo convierte con From</text>
+<text x="765.0" y="102.0" class="t t-s" text-anchor="middle" >y main devuelve el Err</text>
+<rect x="20" y="180" width="240" height="100" rx="8" class="c-tra"/>
+<text x="140.0" y="234.0" class="t t-s t-mono t-b" text-anchor="middle" >analizar_estricto()</text>
+<rect x="290" y="180" width="330" height="100" rx="8" class="caja"/>
+<text x="455.0" y="222.0" class="t t-s t-mono" text-anchor="middle" >ErrorDeArchivo::Linea { numero: 5, .. }</text>
+<text x="455.0" y="246.0" class="t t-s t-m" text-anchor="middle" >«línea 5», causa: «estado HTTP inválido…»</text>
+<rect x="650" y="180" width="230" height="100" rx="8" class="caja"/>
+<text x="765.0" y="226.0" class="t t-s" text-anchor="middle" >sabe el número de línea:</text>
+<text x="765.0" y="242.0" class="t t-s" text-anchor="middle" >map_err + ?</text>
+<rect x="20" y="320" width="240" height="100" rx="8" class="c-enl"/>
+<text x="140.0" y="374.0" class="t t-s t-mono t-b" text-anchor="middle" >leer_linea()</text>
+<rect x="290" y="320" width="330" height="100" rx="8" class="caja"/>
+<text x="455.0" y="362.0" class="t t-s t-mono" text-anchor="middle" >ErrorDeLinea::EstadoInvalido("5O3")</text>
+<text x="455.0" y="386.0" class="t t-s t-m" text-anchor="middle" >«estado HTTP inválido: "5O3"»</text>
+<rect x="650" y="320" width="230" height="100" rx="8" class="caja"/>
+<text x="765.0" y="366.0" class="t t-s" text-anchor="middle" >solo ve una línea:</text>
+<text x="765.0" y="382.0" class="t t-s" text-anchor="middle" >devuelve Err(...)</text>
+<path d="M140 180V144" class="ln" marker-end="url(#f08d3-w)" style="stroke-width:3;stroke:var(--warm)"/>
+<path d="M455 180V144" class="ln" marker-end="url(#f08d3-w)" style="stroke-width:3;stroke:var(--warm)"/>
+<path d="M140 320V284" class="ln" marker-end="url(#f08d3-w)" style="stroke-width:3;stroke:var(--warm)"/>
+<path d="M455 320V284" class="ln" marker-end="url(#f08d3-w)" style="stroke-width:3;stroke:var(--warm)"/>
+<text x="160" y="166" class="t t-s k-warm" text-anchor="start" >↑ sube el error</text>
+<text x="160" y="306" class="t t-s k-warm" text-anchor="start" >↑ sube el error</text>
+<rect x="20" y="436" width="860" height="30" rx="8" class="caja"/>
+<text x="450.0" y="455.0" class="t t-s t-m" text-anchor="middle" >Si main devuelve Err, el programa imprime «Error: …» y sale con código 1; sin ningún panic.</text>
+</svg></div><figcaption><b>El error sube desde donde nace hasta <code>main</code>.</b> Abajo, <code>leer_linea</code> no entiende el estado <code>5O3</code> y devuelve <code>ErrorDeLinea::EstadoInvalido</code>. En el medio, <code>analizar_estricto</code> sabe en qué línea va y lo convierte con <code>map_err</code> y <code>?</code> en <code>ErrorDeArchivo::Linea { numero: 5, .. }</code>. Arriba, <code>main</code> lo convierte con <code>?</code> en un <code>anyhow::Error</code>; como <code>main</code> devuelve <code>Err</code>, el programa imprime el mensaje, la causa y sale con código 1.</figcaption></figure><div class="lab" id="08-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La propagación con <code>?</code> paso a paso: falla en distintas líneas y sigue el error hasta <code>main</code></h3></div><p class="hint">Elige el escenario (el archivo no existe, una línea con <code>5O3</code> o todo bien) y avanza paso a paso. A la izquierda, el código con la línea actual resaltada; a la derecha, la pila de llamadas y el valor que viaja en cada paso, con cada conversión que hace <code>?</code>. Mira en qué momento el error cambia de forma y qué líneas del código <b>nunca se ejecutan</b> porque el <code>?</code> ya salió. Es una simulación sobre un <code>main</code> <b>simplificado</b> (el de <code>cap08_errores</code> tiene más opciones, y el de «Todo bien» solo imprime el resumen); los mensajes finales son los que imprime el programa real.</p><style>
+[id="08-lab-1"] .r8l1-cols>*{min-width:0}
+[id="08-lab-1"] .r8l1-cols{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;margin:8px 0}
+[id="08-lab-1"] .r8l1-cod{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:6px 0;overflow-x:auto;font:500 .66rem/1.6 var(--f-mono);color:var(--ink)}
+[id="08-lab-1"] .r8l1-l{display:block;white-space:pre;padding:0 10px;min-width:max-content}
+[id="08-lab-1"] .r8l1-l.r8l1-on{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+[id="08-lab-1"] .r8l1-l.r8l1-salta{opacity:.38}
+[id="08-lab-1"] .r8l1-h{font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+[id="08-lab-1"] .r8l1-pila{display:flex;flex-direction:column;gap:5px;min-height:96px;margin-bottom:10px}
+[id="08-lab-1"] .r8l1-m{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:5px 9px;font:600 .74rem var(--f-mono);color:var(--ink)}
+[id="08-lab-1"] .r8l1-m.r8l1-top{border-color:var(--accent);background:var(--accent-soft)}
+[id="08-lab-1"] .r8l1-vacia{font:500 .76rem var(--f-display);color:var(--muted);padding:5px 2px}
+[id="08-lab-1"] .r8l1-v{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 9px;font:500 .74rem/1.45 var(--f-mono);overflow-wrap:anywhere;color:var(--ink);min-height:54px}
+[id="08-lab-1"] .r8l1-v.r8l1-err{border-color:var(--warm)}
+[id="08-lab-1"] .r8l1-v.r8l1-ok{border-color:var(--good)}
+[id="08-lab-1"] .r8l1-salida{font:500 .74rem/1.5 var(--f-mono);white-space:pre-wrap;border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:8px 12px;margin-top:8px;color:var(--ink);min-height:1.5em}
+[id="08-lab-1"] .readout.texto{display:block;line-height:1.55}
+@media (max-width:560px){[id="08-lab-1"] .r8l1-cols{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="opciones">
+  <label>Escenario
+    <select id="r8l1-esc" aria-label="Escenario">
+      <option value="no" selected>El archivo no existe</option>
+      <option value="dan">La línea 5 dice 5O3</option>
+      <option value="bien">Todo bien (muestra.log)</option>
+    </select></label>
+  <label>Sistema
+    <select id="r8l1-so" aria-label="Sistema operativo">
+      <option value="win" selected>Windows (en español)</option>
+      <option value="lin">Linux o macOS</option>
+    </select></label>
+</div>
+<div class="btns">
+  <button type="button" id="r8l1-atras">Atrás</button>
+  <button type="button" id="r8l1-paso">Paso</button>
+  <button type="button" id="r8l1-play" class="primary" aria-pressed="false">Iniciar</button>
+  <button type="button" id="r8l1-rein">Reiniciar</button>
+</div>
+<div class="r8l1-cols">
+  <div><div class="r8l1-h">Código</div><div class="r8l1-cod" id="r8l1-cod" role="img" aria-label="El código de main y de analizar_estricto"></div></div>
+  <div>
+    <div class="r8l1-h">Pila de llamadas</div><div class="r8l1-pila" id="r8l1-pila"></div>
+    <div class="r8l1-h">El valor que viaja</div><div class="r8l1-v" id="r8l1-val"></div>
+  </div>
+</div>
+<div class="r8l1-salida" id="r8l1-sal" aria-label="Lo que imprime el programa"></div>
+<div class="readout texto" aria-live="polite"><span id="r8l1-out"></span></div></div></section>
+<section><h2><code>thiserror</code> para bibliotecas y <code>anyhow</code> para aplicaciones</h2><div class="prose"><p>Escribir a mano el <code>Display</code>, el <code>Error</code> y cada <code>From</code> es repetitivo. Para eso hay dos bibliotecas pequeñas, <code>thiserror</code> y <code>anyhow</code>, que se instalan como dependencias de <code>Cargo.toml</code> (el capítulo 3 explica cómo) y muy usadas en los proyectos de Rust. No son lo mismo y sirven para cosas distintas.</p><p><b><code>thiserror</code></b> (<i>this error</i>) escribe por ti las partes aburridas de un enum de errores. Es para <b>bibliotecas</b>, donde quien llama quiere distinguir cada caso:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">#[derive(Debug, Error)]</span>
+<span class="ln">enum ErrorDeArchivo {</span>
+<span class="ln">    #[error("no se pudo leer {ruta}")]</span>
+<span class="ln">    Lectura {</span>
+<span class="ln">        ruta: String,</span>
+<span class="ln">        #[source]</span>
+<span class="ln">        fuente: io::Error,</span>
+<span class="ln">    },</span>
+<span class="ln">    #[error("línea {numero}")]</span>
+<span class="ln">    Linea {</span>
+<span class="ln">        numero: usize,</span>
+<span class="ln">        #[source]</span>
+<span class="ln">        fuente: ErrorDeLinea,</span>
+<span class="ln">    },</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>#[error("…")]</code> escribe el <code>Display</code>, <code>#[source]</code> marca la causa y <code>#[from]</code> escribiría el <code>From</code>. El <code>derive(Error)</code> genera exactamente lo que escribiste a mano en la sección anterior. Observa que el mensaje de <code>Linea</code> <b>no incluye</b> el texto de la causa (<code>{fuente}</code>): si lo incluyera, los informes que recorren la cadena de causas lo repetirían. Para mostrar ambos juntos, se recorre <code>source()</code>, como hace esta función del ejemplo:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn cadena(error: &amp;dyn std::error::Error) -&gt; String {</span>
+<span class="ln">    let mut texto = error.to_string();</span>
+<span class="ln">    let mut causa = error.source();</span>
+<span class="ln">    while let Some(c) = causa {</span>
+<span class="ln">        texto.push_str(": ");</span>
+<span class="ln">        texto.push_str(&amp;c.to_string());</span>
+<span class="ln">        causa = c.source();</span>
+<span class="ln">    }</span>
+<span class="ln">    texto</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con ella, la línea dañada da <code>línea 5: estado HTTP inválido: "5O3"</code>, y el archivo que no existe, <code>no se pudo leer registros/no-existe.log: El sistema no puede encontrar el archivo especificado. (os error 2)</code> (en Linux y macOS, el final dice «No such file or directory (os error 2)»).</p><p><b><code>anyhow</code></b> (<i>any how</i>, «de cualquier manera») es lo contrario: un único tipo, <code>anyhow::Error</code>, que <b>acepta cualquier error</b> y permite agregarle contexto frase a frase. Es para <b>aplicaciones</b>, donde nadie más va a hacer <code>match</code> sobre el error: solo hay que contar qué pasó.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn con_contexto(ruta: &amp;str) -&gt; anyhow::Result&lt;Resumen&gt; {</span>
+<span class="ln">    let texto =</span>
+<span class="ln">        fs::read_to_string(ruta).with_context(|| format!("no se pudo abrir el registro {ruta}"))?;</span>
+<span class="ln">    let mut resumen = Resumen::default();</span>
+<span class="ln">    for (i, linea) in texto.lines().enumerate() {</span>
+<span class="ln">        let leida = leer_linea(linea).with_context(|| format!("en la línea {}", i + 1))?;</span>
+<span class="ln">        resumen.agregar(&amp;Ok(leida));</span>
+<span class="ln">    }</span>
+<span class="ln">    Ok(resumen)</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>.with_context(…)</code> agrega una frase al error y deja el original como causa. Un <code>anyhow::Error</code> se imprime de tres maneras: con <code>{e}</code>, solo la frase de más arriba («en la línea 5»); con <code>{e:#}</code>, <b>toda la cadena</b> en una línea («en la línea 5: estado HTTP inválido: "5O3"»); y con <code>{e:?}</code> (lo que imprime <code>main</code> al fallar), el mensaje y una lista «Caused by:». Y se puede recorrer con <code>e.chain()</code>.</p></div><figure class="fig fig-comparacion" id="08-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:738px" role="img" aria-label="thiserror frente a anyhow. A la izquierda, thiserror, para bibliotecas: el autor define un enum con los casos de error, derive(Error) escribe Display y source, y quien llama puede hacer match por variante para decidir. A la derecha, anyhow, para aplicaciones: anyhow::Result acepta cualquier error, context agrega una frase en cada capa y se obtiene una cadena de causas que solo se muestra, no se inspecciona. Abajo, la frontera: la biblioteca analizador usa thiserror y el programa final, main, usa anyhow.">
+<defs>
+<marker id="f08d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f08d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f08d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f08d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="20" y="16" width="420" height="44" rx="8" class="c-tra"/>
+<text x="230.0" y="42.0" class="t t-b" text-anchor="middle" >thiserror · para BIBLIOTECAS</text>
+<rect x="460" y="16" width="420" height="44" rx="8" class="c-red"/>
+<text x="670.0" y="42.0" class="t t-b" text-anchor="middle" >anyhow · para APLICACIONES</text>
+<rect x="20" y="70" width="420" height="146" rx="8" class="caja"/>
+<text x="32" y="95.0" class="t t-s t-mono" text-anchor="start" >#[derive(Debug, Error)]</text>
+<text x="32" y="121.0" class="t t-s t-mono" text-anchor="start" >enum ErrorDeArchivo {</text>
+<text x="32" y="147.0" class="t t-s t-mono" text-anchor="start" >    #[error("no se pudo leer {ruta}")]</text>
+<text x="32" y="173.0" class="t t-s t-mono" text-anchor="start" >    Lectura { ruta: String, #[source] fuente: io::Error },</text>
+<text x="32" y="199.0" class="t t-s t-mono" text-anchor="start" >}</text>
+<rect x="460" y="70" width="420" height="146" rx="8" class="caja"/>
+<text x="472" y="95.0" class="t t-s t-mono" text-anchor="start" >fn con_contexto(ruta: &amp;str) -&gt; anyhow::Result&lt;Resumen&gt; {</text>
+<text x="472" y="121.0" class="t t-s t-mono" text-anchor="start" >    let texto = fs::read_to_string(ruta)</text>
+<text x="472" y="147.0" class="t t-s t-mono" text-anchor="start" >        .with_context(|| format!("no se pudo abrir {ruta}"))?;</text>
+<text x="472" y="173.0" class="t t-s t-mono" text-anchor="start" >    …</text>
+<text x="472" y="199.0" class="t t-s t-mono" text-anchor="start" >}</text>
+<rect x="20" y="230" width="420" height="120" rx="8" class="caja"/>
+<text x="230.0" y="258.0" class="t t-b" text-anchor="middle" >Tú defines los casos.</text>
+<text x="230.0" y="282.0" class="t t-s" text-anchor="middle" >Quien llama puede hacer match por variante</text>
+<text x="230.0" y="306.0" class="t t-s" text-anchor="middle" >y decidir: reintentar, avisar, saltar la línea.</text>
+<text x="230.0" y="330.0" class="t t-s t-m" text-anchor="middle" >El error es parte de la interfaz pública.</text>
+<rect x="460" y="230" width="420" height="120" rx="8" class="caja"/>
+<text x="670.0" y="258.0" class="t t-b" text-anchor="middle" >Cabe cualquier error; cada capa suma contexto.</text>
+<text x="670.0" y="282.0" class="t t-s" text-anchor="middle" >Se obtiene una cadena de causas que se muestra</text>
+<text x="670.0" y="306.0" class="t t-s" text-anchor="middle" >({:#}) o se recorre, no se inspecciona caso por caso.</text>
+<text x="670.0" y="330.0" class="t t-s t-m" text-anchor="middle" >Sirve donde nadie más lo va a manejar.</text>
+<rect x="20" y="366" width="860" height="70" rx="8" class="caja"/>
+<text x="450.0" y="393.0" class="t t-s" text-anchor="middle" >La frontera:  la biblioteca analizador devuelve errores tipados (thiserror o a mano);</text>
+<text x="450.0" y="417.0" class="t t-s" text-anchor="middle" >main, el final del camino, los junta con anyhow y los muestra.  Un tipo preciso hacia dentro, una cadena legible hacia fuera.</text>
+</svg></div><figcaption><b><code>thiserror</code> frente a <code>anyhow</code>.</b> A la izquierda, <code>thiserror</code>, para bibliotecas: el autor define los casos, <code>derive(Error)</code> escribe <code>Display</code> y <code>source</code>, y quien llama puede hacer <code>match</code> por variante. A la derecha, <code>anyhow</code>, para aplicaciones: un solo tipo que acepta cualquier error y suma contexto en cada capa. Abajo, la frontera: la biblioteca con errores tipados, <code>main</code> con <code>anyhow</code>.</figcaption></figure><div class="prose"><p>La regla: <b>tipos precisos hacia dentro, contexto legible hacia fuera.</b> La biblioteca <code>analizador</code> expone <code>ErrorDeLinea</code> (y, si crece, <code>ErrorDeArchivo</code>): cada variante es parte de su interfaz, y quien la use puede decidir qué hacer con cada una. La aplicación (<code>main</code>, el final del camino) los junta con <code>anyhow</code>, agrega contexto y los muestra. En un proyecto real las dos conviven: <code>thiserror</code> en la biblioteca y <code>anyhow</code> en el binario. Si vienes de Go, <code>anyhow::Context</code> es el <code>fmt.Errorf("…: %w", err)</code> y <code>source()</code> es <code>errors.Unwrap</code>; <code>match</code> sobre las variantes de un enum hace lo que <code>errors.Is</code> y <code>errors.As</code> hacen en Go.</p><p>Con eso, el analizador tiene dos maneras de tratar el archivo dañado. La <b>estricta</b> se detiene en la primera línea mala. La <b>tolerante</b> sigue de largo, cuenta lo que pudo leer y guarda cada error con su número de línea, que es lo que Gonzalo quiere:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn analizar_tolerante(ruta: &amp;str) -&gt; Result&lt;(Resumen, Vec&lt;(usize, ErrorDeLinea)&gt;), ErrorDeArchivo&gt; {</span>
+<span class="ln">    let texto = fs::read_to_string(ruta).map_err(|fuente| ErrorDeArchivo::Lectura {</span>
+<span class="ln">        ruta: ruta.to_string(),</span>
+<span class="ln">        fuente,</span>
+<span class="ln">    })?;</span>
+<span class="ln">    let mut resumen = Resumen::default();</span>
+<span class="ln">    let mut danadas = Vec::new();</span>
+<span class="ln">    for (i, linea) in texto.lines().enumerate() {</span>
+<span class="ln">        let leida = leer_linea(linea);</span>
+<span class="ln">        resumen.agregar(&amp;leida);</span>
+<span class="ln">        if let Err(e) = leida {</span>
+<span class="ln">            danadas.push((i + 1, e));</span>
+<span class="ln">        }</span>
+<span class="ln">    }</span>
+<span class="ln">    Ok((resumen, danadas))</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con <code>registros/danado.log</code> imprime <code>10 líneas, 4 peticiones, 4 ilegibles</code> y una línea por error, con su mensaje y su forma de depuración: <code>línea 5: estado HTTP inválido: "5O3"  [EstadoInvalido("5O3")]</code>, <code>línea 6: línea vacía  [Vacia]</code>, <code>línea 8: nivel desconocido: "FATAL"  [NivelDesconocido("FATAL")]</code> y <code>línea 9: falta el campo servicio  [FaltaCampo("servicio")]</code>. Esa es la conclusión del problema original: ya no hay líneas que se pierdan en silencio.</p><p>Hay otra forma, más corta, de decidir «todo o nada»: un iterador de <code>Result</code> se puede juntar en un solo <code>Result</code> con <code>collect</code>, y se detiene en el primer error (el <code>collect</code> del capítulo 7 sabe armar un <code>Result&lt;Vec&lt;_&gt;, _&gt;</code>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let todas: Result&lt;Vec&lt;Linea&lt;'_&gt;&gt;, ErrorDeLinea&gt; = texto.lines().map(leer_linea).collect();</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con <code>muestra.log</code> da <code>Ok</code> con las 12 líneas y con <code>danado.log</code>, <code>Err(EstadoInvalido("5O3"))</code>, el primer error, sin mirar el resto.</p></div><div class="lab" id="08-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El analizador de registros con un archivo dañado: mira qué error llega y con qué contexto</h3></div><p class="hint">Elige el archivo (<code>muestra.log</code>, <code>danado.log</code> o uno que no existe), el modo (estricto con <code>thiserror</code>, tolerante o <code>anyhow</code> con contexto) y arregla las líneas dañadas una por una: en el modo estricto, el error se mueve a la siguiente línea mala; en el tolerante, la lista se acorta. Los textos de los errores son los que imprime <code>cap08_errores</code>; el cálculo lo simula JavaScript.</p><style>
+[id="08-lab-2"] .r8l2-rep{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px;align-items:center}
+[id="08-lab-2"] .r8l2-rep b{font:700 .72rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="08-lab-2"] .r8l2-rep label{font:600 .78rem var(--f-mono);border:1px solid var(--line);border-radius:999px;background:var(--card);padding:5px 12px;cursor:pointer;display:inline-flex;gap:6px;align-items:center;color:var(--ink)}
+[id="08-lab-2"] .r8l2-rep label:has(input:checked){border-color:var(--good);background:var(--paper)}
+[id="08-lab-2"] .r8l2-cols>*{min-width:0}
+[id="08-lab-2"] .r8l2-cols{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px}
+[id="08-lab-2"] .r8l2-h{font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+[id="08-lab-2"] .r8l2-arch{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:6px 0;overflow-x:auto;font:500 .7rem/1.55 var(--f-mono);color:var(--ink)}
+[id="08-lab-2"] .r8l2-l{display:block;white-space:pre;padding:0 10px;min-width:max-content}
+[id="08-lab-2"] .r8l2-l.r8l2-mala{background:var(--paper);box-shadow:inset 3px 0 0 var(--warm);color:var(--warm)}
+[id="08-lab-2"] .r8l2-l.r8l2-ok{box-shadow:inset 3px 0 0 var(--good)}
+[id="08-lab-2"] .r8l2-l.r8l2-corte{opacity:.4}
+[id="08-lab-2"] .r8l2-l.r8l2-aqui{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+[id="08-lab-2"] .r8l2-l em{font-style:normal;color:var(--muted);margin-right:6px}
+[id="08-lab-2"] .r8l2-sal{font:500 .74rem/1.55 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 12px;color:var(--ink);min-height:6em}
+[id="08-lab-2"] .readout.texto{display:block;line-height:1.55}
+@media (max-width:560px){[id="08-lab-2"] .r8l2-cols{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="opciones">
+  <label>Archivo
+    <select id="r8l2-arch" aria-label="Archivo de registros">
+      <option value="dan" selected>registros/danado.log</option>
+      <option value="mue">registros/muestra.log</option>
+      <option value="no">registros/no-existe.log</option>
+    </select></label>
+  <label>Modo
+    <select id="r8l2-modo" aria-label="Modo de análisis">
+      <option value="est" selected>estricto (thiserror)</option>
+      <option value="tol">tolerante (thiserror)</option>
+      <option value="any">anyhow con contexto</option>
+    </select></label>
+  <label>Sistema
+    <select id="r8l2-so" aria-label="Sistema operativo">
+      <option value="win" selected>Windows (en español)</option>
+      <option value="lin">Linux o macOS</option>
+    </select></label>
+</div>
+<div class="r8l2-rep" id="r8l2-rep" role="group" aria-label="Arreglar líneas dañadas">
+  <b>Arreglar la línea</b>
+</div>
+<div class="r8l2-cols">
+  <div><div class="r8l2-h">El archivo</div><div class="r8l2-arch" id="r8l2-lin" role="img" aria-label="Las líneas del archivo y su estado"></div></div>
+  <div><div class="r8l2-h">Lo que imprime el programa</div><div class="r8l2-sal" id="r8l2-sal" aria-live="polite"></div></div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r8l2-out"></span></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El archivo dañado con tres tratamientos</h3></div><p>Desde la raíz del proyecto <code>analizador-rs</code> (cómo instalarlo está en el <a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">capítulo 3</a>). Primero haz una copia del archivo dañado para no tocar el original, que usan las pruebas:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>copy registros\danado.log registros\mio.log</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cp registros/danado.log registros/mio.log</code><button type="button" class="copiar">Copiar</button></div></div></div><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap08_errores</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap08_errores -- registros/mio.log</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap08_errores -- fallar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap08_errores -- fallar registros/no-existe.log</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap08_errores -- panico</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre el primero y localiza las cuatro secciones: a mano, <code>thiserror</code> estricto, tolerante y <code>anyhow</code>.</span></li><li><span>Abre <code>registros/mio.log</code> y cambia la letra O de <code>5O3</code> por un cero. Corre el segundo comando: en el modo estricto, mira en qué línea se detiene ahora.</span></li><li><span>Borra la línea vacía y corre otra vez. Después cambia <code>FATAL</code> por <code>ERROR</code> y corre otra vez.</span></li><li><span>Corre los dos <code>fallar</code> y mira el código de salida (<code>echo $?</code> en macOS y Linux; <code>echo $LASTEXITCODE</code> en PowerShell). Corre <code>panico</code> y compara su código.</span></li></ol><p><b>Qué observar:</b> al arreglar la línea 5, el error pasa a «línea 6: línea vacía»; al borrar esa línea, la siguiente mala (el nivel <code>FATAL</code>) pasa a ser la <b>línea 7</b>, porque las líneas se numeran de nuevo; al arreglar el nivel, queda «línea 8: falta el campo servicio». Con <code>fallar</code>, el programa imprime <code>Error: línea 5</code>, una línea en blanco y <code>Caused by:</code> con la causa, y sale con código <b>1</b>; <code>panico</code>, en cambio, imprime <code>thread 'main' … panicked at …</code> con el mensaje de <code>expect</code> y sale con código <b>101</b>. Son dos fallos distintos: uno que el programa <b>eligió</b> informar, y otro que fue una <b>apuesta perdida</b>. Los mensajes del sistema (el final de «no se pudo leer…») cambian según el sistema operativo.</p></div></section>
+<section><h2><code>unwrap</code> y <code>expect</code>: cuándo están bien</h2><div class="prose"><p>Hay dos atajos para abrir un <code>Result</code> o un <code>Option</code> sin escribir el <code>match</code>: <b><code>unwrap()</code></b> devuelve el valor y, si hay error, entra en pánico; <b><code>expect("mensaje")</code></b> hace lo mismo pero con un mensaje tuyo. Los dos son un <code>match</code> con un <code>panic!</code> en la rama de error, y el pánico es justo lo que acabamos de decir que no se debe hacer con errores que se pueden esperar.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">thread 'main' (30148) panicked at n.rs:5:60:</span>
+<span class="ln">called `Option::unwrap()` on a `None` value</span>
+<span class="ln"></span>
+<span class="ln">thread 'main' (32716) panicked at n.rs:7:60:</span>
+<span class="ln">called `Result::unwrap()` on an `Err` value: "mal"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El <code>unwrap</code> deja un mensaje genérico, y quien lo lee a las 19:40 de un viernes tiene que adivinar por qué se rompió. Con <code>expect</code> el mensaje cuenta la razón (esta salida es de Windows en español; en Linux y macOS la ruta lleva <code>/</code> y el sistema dice «No such file or directory»):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">thread 'main' (26716) panicked at examples\cap08_errores.rs:189:14:</span>
+<span class="ln">el registro de la noche debe existir: Os { code: 2, kind: NotFound, message: "El sistema no puede encontrar el archivo especificado." }</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>¿Cuándo están bien, entonces? En <b>tres casos</b>: en las <b>pruebas</b> (<code>#[test]</code>), donde un pánico es justo cómo falla una prueba; en los <b>ejemplos y prototipos</b> pensados para mostrar una idea corta (por eso los usa este curso en un ejemplo que existe para mostrarlos); y cuando <b>ya sabes que no puede fallar</b> y puedes decir por qué, con <code>expect("…")</code>: por ejemplo, un número que acabas de comprobar que es positivo, o una expresión regular constante que escribiste tú. Ahí <code>expect</code> documenta la suposición.</p></div><figure class="fig fig-flujo" id="08-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:738px" role="img" aria-label="Cuándo están bien unwrap y expect. Primera pregunta: ¿puede fallar con datos que vienen de fuera, como un archivo, la red, el usuario o un texto? Si sí, devuelve un Result y usa el operador ?. Si no, segunda pregunta: ¿ya lo comprobaste, o es una prueba o un ejemplo? Si sí, usa expect con la razón por la que no puede fallar; unwrap solo en pruebas y ejemplos. Si no, piénsalo otra vez: probablemente era un Result.">
+<defs>
+<marker id="f08d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f08d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f08d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f08d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="300" y="20" width="300" height="62" rx="8" class="c-apl"/>
+<text x="450.0" y="47.0" class="t t-b" text-anchor="middle" >¿Puede fallar con datos de fuera?</text>
+<text x="450.0" y="63.0" class="t t-s t-m" text-anchor="middle" >(archivo, red, usuario, texto)</text>
+<path d="M300 51H198" class="ln" marker-end="url(#f08d5-a)" style="stroke-width:2"/>
+<text x="249" y="44" class="t t-s" text-anchor="middle" >sí</text>
+<rect x="20" y="24" width="176" height="54" rx="8" class="c-red"/>
+<text x="108.0" y="55.0" class="t t-b" text-anchor="middle" >Result y ?</text>
+<rect x="20" y="100" width="176" height="56" rx="8" class="caja"/>
+<text x="108.0" y="124.0" class="t t-s t-m" text-anchor="middle" >devuelve el error a quien</text>
+<text x="108.0" y="140.0" class="t t-s t-m" text-anchor="middle" >pueda manejarlo</text>
+<path d="M108 78V100" class="ln ln-d" marker-end="url(#f08d5-a)"/>
+<path d="M600 51H702" class="ln" marker-end="url(#f08d5-a)" style="stroke-width:2"/>
+<text x="651" y="44" class="t t-s" text-anchor="middle" >no</text>
+<rect x="704" y="20" width="176" height="62" rx="8" class="c-tra"/>
+<text x="792.0" y="47.0" class="t t-s" text-anchor="middle" >¿Ya lo comprobaste,</text>
+<text x="792.0" y="63.0" class="t t-s" text-anchor="middle" >o es prueba o ejemplo?</text>
+<path d="M840 82V172" class="ln" marker-end="url(#f08d5-a)" style="stroke-width:2"/>
+<text x="850" y="130" class="t t-s" text-anchor="start" >sí</text>
+<rect x="560" y="174" width="320" height="78" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+<text x="720.0" y="209.0" class="t t-s t-mono t-b" text-anchor="middle" >expect("la razón por la que no falla")</text>
+<text x="720.0" y="225.0" class="t t-s t-m" text-anchor="middle" >unwrap() solo en pruebas y ejemplos</text>
+<path d="M730 82V150H432" class="ln" marker-end="url(#f08d5-a)" style="stroke-width:2"/>
+<text x="600" y="142" class="t t-s" text-anchor="middle" >no</text>
+<rect x="240" y="120" width="190" height="60" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+<text x="335.0" y="146.0" class="t t-s" text-anchor="middle" >piénsalo otra vez:</text>
+<text x="335.0" y="162.0" class="t t-s" text-anchor="middle" >probablemente es un Result</text>
+<rect x="20" y="290" width="860" height="60" rx="8" class="caja"/>
+<text x="450.0" y="312.0" class="t t-s" text-anchor="middle" >unwrap() dice «esto no falla» sin decir por qué; expect("…") deja la razón escrita y el mensaje del pánico la repite.</text>
+<text x="450.0" y="336.0" class="t t-s t-m" text-anchor="middle" >En el analizador: ninguno fuera de las pruebas y de los ejemplos hechos para mostrarlos.</text>
+<rect x="20" y="366" width="860" height="52" rx="8" class="c-red"/>
+<text x="450.0" y="396.0" class="t t-s" text-anchor="middle" >Un unwrap en producción es una apuesta: si pierdes, el programa entra en pánico a las 19:40 de un viernes de Black Friday.</text>
+</svg></div><figcaption><b>Cuándo están bien <code>unwrap</code> y <code>expect</code>.</b> Si el valor puede fallar con datos de fuera (un archivo, la red, el usuario, un texto), se devuelve un <code>Result</code> y se usa <code>?</code>. Si no, y es una prueba o un ejemplo, o ya lo comprobaste, va <code>expect</code> con la razón; <code>unwrap</code> solo en pruebas y ejemplos. Si no se cumple ninguna, piénsalo otra vez: probablemente era un <code>Result</code>.</figcaption></figure><div class="prose"><p>En el proyecto, la regla es: <b>ningún <code>unwrap</code> ni <code>expect</code> fuera de las pruebas y de los ejemplos hechos para mostrarlos.</b> Clippy (el revisor de código que viene con <code>cargo</code>) puede vigilarlo: las reglas <code>unwrap_used</code> y <code>expect_used</code> están apagadas por omisión, y se encienden en <code>Cargo.toml</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">[lints.clippy]</span>
+<span class="ln">unwrap_used = "warn"</span>
+<span class="ln">expect_used = "warn"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con eso, <code>cargo clippy</code> avisa en cada uso («used <code>unwrap()</code> on a <code>Result</code> value»). Y en las pruebas, que sí pueden usarlos, se escriben con el atributo <code>#[allow(clippy::unwrap_used)]</code> en el módulo de pruebas. Otra opción cómoda en las pruebas es que la propia función de prueba devuelva <code>Result&lt;(), E&gt;</code> y use <code>?</code>, y sea el <code>Err</code> el que la haga fallar.</p><p>Entre <code>unwrap</code> y el <code>match</code> completo hay una escalera de atajos que no entran en pánico: <code>unwrap_or(valor)</code> (un valor de reserva), <code>unwrap_or_else(|| …)</code> (calculado solo si hace falta), <code>unwrap_or_default()</code> (el <code>Default</code> del tipo) y <code>if let Ok(v) = …</code> (solo hacer algo si salió bien). Con ellos el error se maneja, no se ignora.</p></div><div class="ml"><b>En la práctica</b><p>Las bibliotecas y las herramientas de línea de comandos que más se usan en Rust siguen el mismo reparto que este capítulo: un enum de errores propio hacia adentro (casi siempre con <code>thiserror</code>, o a mano) y <code>anyhow</code> o <code>Box&lt;dyn Error&gt;</code> en <code>main</code>. Por eso, cuando abras un proyecto de Rust ajeno, un <code>fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt;</code> o un <code>anyhow::Result&lt;()&gt;</code> al principio, con <code>?</code> por todas partes y un <code>#[derive(Error)]</code> en un módulo <code>error.rs</code>, es la forma que vas a encontrar.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Propagar errores con <code>?</code> y convertirlos en la frontera entre módulos.</b> El problema de Gonzalo eran las líneas rotas del registro: ni abortar a la primera ni ignorarlas. Rust ofrece dos mecanismos. Un error que se puede esperar es un <b><code>Result</code></b>, un valor que el compilador obliga a mirar; un bug es un <b><code>panic!</code></b>. El operador <b><code>?</code></b> sustituye el <code>match</code> repetido: entrega el valor si salió bien y, si no, termina la función y devuelve el error, <b>convertido con <code>From</code></b> al tipo de error de la función. Un tipo de error propio es un enum con un caso por cosa que puede fallar, con <code>Debug</code>, <code>Display</code> y el trait <code>Error</code>, que además guarda la <b>causa</b> con <code>source()</code>. En una biblioteca se escribe con <b><code>thiserror</code></b>, para que quien llama distinga cada caso; en la aplicación se junta con <b><code>anyhow</code></b>, que suma contexto en cada capa. <code>unwrap</code> y <code>expect</code> quedan para las pruebas, los ejemplos y lo que ya comprobaste que no puede fallar. Así quedó el analizador: <code>leer_linea</code> devuelve <code>Result</code>, el modo estricto se detiene en la primera línea mala con su número y el tolerante las cuenta todas. Lo que viene es hacer todo esto en paralelo: en el capítulo <a href="https://aaramirez.github.io/rust/09-concurrencia.html" target="_blank" rel="noopener">09 Concurrencia sin miedo</a>, el analizador reparte el registro entre hilos, y los errores de cada hilo vuelven por el mismo camino. Para repasar los tipos de este capítulo: <code>Result</code> y <code>Option</code> están en el <a href="https://aaramirez.github.io/rust/06-structs-y-enums.html" target="_blank" rel="noopener">capítulo 6</a>, y <code>From</code>, <code>Display</code> y <code>Debug</code> en el <a href="https://aaramirez.github.io/rust/07-traits-y-genericos.html" target="_blank" rel="noopener">capítulo 7</a>.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Cuál es la diferencia entre un error recuperable y uno irrecuperable en Rust?</summary><p>El recuperable se devuelve como un <code>Result</code> y quien llama decide qué hacer (el archivo no existe, una línea dañada). El irrecuperable se señala con <code>panic!</code>: el programa imprime un mensaje, desenrolla la pila y el hilo termina; es para bugs o estados que no deberían existir.</p></details><details><summary>¿Qué hace exactamente el operador <code>?</code> en una expresión como <code>fs::read_to_string(ruta)?</code>?</summary><p>Si el resultado es <code>Ok(v)</code>, entrega <code>v</code> y la función sigue. Si es <code>Err(e)</code>, la función termina en ese punto y devuelve <code>Err(From::from(e))</code>, el error convertido al tipo de error de la función.</p></details><details><summary>¿Por qué el <code>?</code> en una función <code>main</code> que devuelve <code>()</code> no compila?</summary><p>Porque el <code>?</code> necesita devolver el error, y <code>()</code> no puede. La función tiene que devolver un <code>Result</code> (o un <code>Option</code>); por eso <code>main</code> devuelve <code>Result&lt;(), E&gt;</code> en los programas que usan <code>?</code>.</p></details><details><summary>¿Qué tiene que implementar un tipo para ser un error?</summary><p><code>std::error::Error</code>, que exige <code>Debug</code> y <code>Display</code> y ofrece el método opcional <code>source()</code> para la causa. Con <code>thiserror</code>, <code>#[derive(Error)]</code> lo escribe por ti.</p></details><details><summary>¿Para qué sirve <code>map_err</code> y en qué se diferencia de un <code>From</code>?</summary><p><code>map_err</code> transforma el error de un <code>Result</code> con un closure, y sirve cuando la conversión necesita datos que el error no trae (el número de línea). <code>From</code> es una conversión automática y sin datos extra, que el <code>?</code> aplica solo.</p></details><details><summary>¿Cuándo usar <code>thiserror</code> y cuándo <code>anyhow</code>?</summary><p><code>thiserror</code> en bibliotecas, para definir un enum de errores que quien llama pueda distinguir caso por caso. <code>anyhow</code> en aplicaciones, donde nadie hará <code>match</code> sobre el error y basta con agregar contexto y mostrarlo.</p></details><details><summary>¿Qué códigos de salida da un programa cuyo <code>main</code> devuelve <code>Err</code> y uno que entra en pánico?</summary><p>El primero sale con código 1 e imprime <code>Error: …</code>; el pánico del hilo principal sale con código 101 e imprime <code>thread 'main' panicked at …</code>.</p></details><details><summary>¿Cuándo están bien <code>unwrap</code> y <code>expect</code>?</summary><p>En las pruebas, en los ejemplos hechos para mostrar una idea y cuando ya sabes por qué no puede fallar; en ese caso, con <code>expect</code> y la razón escrita. En el código de producción, un error que se puede esperar debe ser un <code>Result</code>.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es <code>Box&lt;dyn Error + Send + Sync&gt;</code> y por qué <code>anyhow::Error</code> exige que el error cumpla <code>Send</code> y <code>Sync</code>?<small>Pista: lee la documentación de <code>anyhow::Error</code> y relaciónalo con lo que enseña el capítulo de concurrencia.</small></li><li>¿Qué es el trait <code>Try</code> y por qué el <code>?</code> funciona con <code>Result</code>, <code>Option</code> y otros tipos?<small>Pista: busca <code>std::ops::Try</code> y «FromResidual» en la biblioteca estándar.</small></li><li>¿Qué es <code>std::process::ExitCode</code> y cómo se usa para devolver un código de salida propio desde <code>main</code>?<small>Pista: lee la documentación del módulo <code>std::process</code>.</small></li><li>¿Qué hace <code>std::panic::catch_unwind</code> y por qué no se debe usar como un <code>try/catch</code>?<small>Pista: lee su documentación y la sección «Unwinding» del Rustonomicon.</small></li><li>¿En qué casos <b>no</b> se puede usar <code>panic = "abort"</code> (por ejemplo, en las pruebas o con <code>catch_unwind</code>) y por qué?<small>Pista: busca «panic» en la sección «Profiles» de The Cargo Book y la documentación de <code>catch_unwind</code>.</small></li><li>¿Cómo se comprueba con <code>assert!(matches!(…))</code> que una función devuelve una variante concreta de error, aunque la variante lleve datos que no te importan?<small>Pista: busca <code>matches!</code> en la documentación de <code>std</code> y combínalo con un patrón <code>..</code>.</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html" target="_blank" rel="noopener">El libro de Rust: errores recuperables con <code>Result</code> <small><code>Result</code>, <code>?</code> y los atajos, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch09-03-to-panic-or-not-to-panic.html" target="_blank" rel="noopener">El libro de Rust: <code>panic!</code> o no <code>panic!</code> <small>el criterio oficial para elegir, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/std/error/trait.Error.html" target="_blank" rel="noopener">La referencia de <code>std::error::Error</code> <small>el trait y su método <code>source</code>, en inglés</small></a><a class="vid" href="https://docs.rs/thiserror/latest/thiserror/" target="_blank" rel="noopener"><code>thiserror</code> en docs.rs <small>los atributos <code>#[error]</code>, <code>#[from]</code> y <code>#[source]</code>, en inglés</small></a><a class="vid" href="https://docs.rs/anyhow/latest/anyhow/" target="_blank" rel="noopener"><code>anyhow</code> en docs.rs <small><code>Context</code>, <code>bail!</code> y la cadena de causas, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="08-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const CODIGO=[
+    'fn main() -> anyhow::Result<()> {',
+    '    let resumen = analizar_estricto(ruta)?;',
+    '    println!("{resumen}");',
+    '    Ok(())',
+    '}',
+    '',
+    'fn analizar_estricto(ruta: &str) -> Result<Resumen, ErrorDeArchivo> {',
+    '    let texto = fs::read_to_string(ruta)',
+    '        .map_err(|fuente| ErrorDeArchivo::Lectura { ruta: …, fuente })?;',
+    '    let mut resumen = Resumen::default();',
+    '    for (i, linea) in texto.lines().enumerate() {',
+    '        let leida = leer_linea(linea)',
+    '            .map_err(|fuente| ErrorDeArchivo::Linea { numero: i + 1, fuente })?;',
+    '        resumen.agregar(&Ok(leida));',
+    '    }',
+    '    Ok(resumen)',
+    '}'
+  ];
+  const MSG_SO={win:'El sistema no puede encontrar el archivo especificado. (os error 2)',lin:'No such file or directory (os error 2)'};
+  function pasos(esc,so){
+    const m=MSG_SO[so];
+    if(esc==='no')return [
+      {l:[1],pila:['main'],v:'ruta = "registros/no-existe.log"',t:'ok',n:'main llama a analizar_estricto. Todavía no hay ningún error.'},
+      {l:[7],pila:['main','analizar_estricto','read_to_string'],v:'Err(io::Error: '+m+')',t:'err',n:'El sistema operativo no encuentra el archivo: read_to_string devuelve un Err con un io::Error.'},
+      {l:[8],pila:['main','analizar_estricto'],v:'Err(ErrorDeArchivo::Lectura { ruta: "registros/no-existe.log", fuente: io::Error })',t:'err',n:'map_err convierte el error y le agrega lo que io::Error no trae: la ruta.'},
+      {l:[8],pila:['main'],v:'Err(ErrorDeArchivo::Lectura { … })',t:'err',n:'El ? ve un Err y sale de analizar_estricto en ese punto. Las líneas 9 a 15 no se ejecutan.',salta:[9,10,11,12,13,14,15]},
+      {l:[1],pila:[],v:'Err(anyhow::Error)  (ErrorDeArchivo quedó como causa)',t:'err',n:'En main, el ? convierte el error con From a anyhow::Error y main devuelve el Err.',salta:[2,3]},
+      {l:[],pila:[],v:'main devolvió Err',t:'err',n:'El programa imprime el error y sale con código 1. Ningún pánico.',salida:'Error: no se pudo leer registros/no-existe.log\n\nCaused by:\n    '+m+'\n(código de salida 1)'}
+    ];
+    if(esc==='dan')return [
+      {l:[1],pila:['main'],v:'ruta = "registros/danado.log"',t:'ok',n:'main llama a analizar_estricto.'},
+      {l:[7,8],pila:['main','analizar_estricto'],v:'Ok(texto)  // 10 líneas',t:'ok',n:'El archivo existe: el ? entrega el texto y la función sigue.'},
+      {l:[10,11,13],pila:['main','analizar_estricto'],v:'líneas 1 a 4: Ok(Linea { … })',t:'ok',n:'Cada vuelta del for lee una línea y la suma al resumen. Las cuatro primeras están bien.'},
+      {l:[11],pila:['main','analizar_estricto','leer_linea'],v:'Err(ErrorDeLinea::EstadoInvalido("5O3"))',t:'err',n:'En la línea 5 el estado es «5O3», con una letra O. leer_linea no puede interpretarlo y devuelve el error.'},
+      {l:[12],pila:['main','analizar_estricto'],v:'Err(ErrorDeArchivo::Linea { numero: 5, fuente: EstadoInvalido("5O3") })',t:'err',n:'map_err agrega el número de línea, que solo analizar_estricto sabe.'},
+      {l:[12],pila:['main'],v:'Err(ErrorDeArchivo::Linea { … })',t:'err',n:'El ? sale de analizar_estricto. Las líneas 6 a 10 del archivo ni siquiera se leen.',salta:[13,14,15]},
+      {l:[1],pila:[],v:'Err(anyhow::Error)',t:'err',n:'main convierte el error con From y devuelve el Err.',salta:[2,3]},
+      {l:[],pila:[],v:'main devolvió Err',t:'err',n:'El programa imprime el mensaje de arriba y, debajo de «Caused by:», la causa.',salida:'Error: línea 5\n\nCaused by:\n    estado HTTP inválido: "5O3"\n(código de salida 1)'}
+    ];
+    return [
+      {l:[1],pila:['main'],v:'ruta = "registros/muestra.log"',t:'ok',n:'main llama a analizar_estricto.'},
+      {l:[7,8],pila:['main','analizar_estricto'],v:'Ok(texto)  // 12 líneas',t:'ok',n:'El archivo existe: el ? entrega el texto.'},
+      {l:[10,11,13],pila:['main','analizar_estricto'],v:'líneas 1 a 12: Ok(Linea { … })',t:'ok',n:'Las doce líneas se leen bien y se suman al resumen: ningún ? saca nada.'},
+      {l:[15],pila:['main','analizar_estricto'],v:'Ok(Resumen { lineas: 12, … })',t:'ok',n:'Termina el for y la función devuelve Ok(resumen).'},
+      {l:[1],pila:['main'],v:'resumen = Resumen { lineas: 12, … }',t:'ok',n:'El ? de main ve un Ok y entrega el resumen.'},
+      {l:[2],pila:['main'],v:'Resumen',t:'ok',n:'main lo imprime y devuelve Ok(()).',salida:'líneas        12\npeticiones    10\nmensajes      2\nilegibles     0\nINFO/WARN/ERROR  7 / 3 / 2\n2xx/4xx/5xx      7 / 1 / 2\npromedio      432.2 ms\nmás lenta     2003 ms\n(código de salida 0)'}
+    ];
+  }
+  let P=[],k=0,corriendo=false,ult=0;
+  const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  function nuevo(){P=pasos($('#r8l1-esc').value,$('#r8l1-so').value);k=0;corriendo=false;pintar();}
+  function pintar(){
+    const p=P[k];
+    $('#r8l1-cod').innerHTML=CODIGO.map((t,i)=>'<span class="r8l1-l'+(p.l.includes(i)?' r8l1-on':'')+((p.salta||[]).includes(i)?' r8l1-salta':'')+'">'+(esc(t)||' ')+'</span>').join('');
+    $('#r8l1-pila').innerHTML=p.pila.length?p.pila.slice().reverse().map((n,i)=>'<div class="r8l1-m'+(i===0?' r8l1-top':'')+'">'+esc(n)+'()</div>').join(''):'<div class="r8l1-vacia">(vacía: el programa terminó)</div>';
+    const v=$('#r8l1-val');v.className='r8l1-v '+(p.t==='err'?'r8l1-err':'r8l1-ok');v.textContent=p.v;
+    $('#r8l1-sal').textContent=p.salida||'';
+    $('#r8l1-sal').style.display=p.salida?'':'none';
+    $('#r8l1-out').textContent='Paso '+(k+1)+' de '+P.length+'. '+p.n;
+    $('#r8l1-atras').disabled=k===0;
+    $('#r8l1-paso').disabled=k>=P.length-1;
+    const pl=$('#r8l1-play');pl.textContent=corriendo?'Pausa':'Iniciar';pl.setAttribute('aria-pressed',corriendo?'true':'false');pl.disabled=k>=P.length-1&&!corriendo;
+  }
+  function bucle(t){
+    if(!corriendo)return;
+    if(!ult)ult=t;
+    if(t-ult>=1100){ult=t;if(k<P.length-1)k++;if(k>=P.length-1)corriendo=false;pintar();}
+    if(corriendo)requestAnimationFrame(bucle);
+  }
+  $('#r8l1-esc').addEventListener('change',nuevo);
+  $('#r8l1-so').addEventListener('change',nuevo);
+  $('#r8l1-atras').addEventListener('click',()=>{corriendo=false;if(k>0)k--;pintar();});
+  $('#r8l1-paso').addEventListener('click',()=>{corriendo=false;if(k<P.length-1)k++;pintar();});
+  $('#r8l1-play').addEventListener('click',()=>{
+    if(corriendo){corriendo=false;pintar();return;}
+    if(k>=P.length-1)k=0;
+    corriendo=true;ult=0;pintar();requestAnimationFrame(bucle);
+  });
+  $('#r8l1-rein').addEventListener('click',nuevo);
+  nuevo();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="08-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const MUESTRA=[
+    '2026-11-27T19:39:58-05:00 INFO pedidos GET /api/v1/pedidos 200 41ms',
+    '2026-11-27T19:39:59-05:00 INFO pedidos POST /api/v1/pedidos 201 87ms',
+    '2026-11-27T19:40:00-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 23ms',
+    '2026-11-27T19:40:01-05:00 WARN pedidos réplica 9 sin conexión a la base de datos',
+    '2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms',
+    '2026-11-27T19:40:03-05:00 WARN pedidos GET /api/v1/pedidos/59530 403 12ms',
+    '2026-11-27T19:40:04-05:00 WARN pedidos réplica 10 sin conexión a la base de datos',
+    '2026-11-27T19:40:05-05:00 ERROR pedidos GET /api/v1/pedidos 503 2001ms',
+    '2026-11-27T19:40:06-05:00 INFO pedidos POST /api/v1/pedidos 201 95ms',
+    '2026-11-27T19:40:07-05:00 INFO pedidos GET /api/v1/pedidos 200 38ms',
+    '2026-11-27T19:40:08-05:00 INFO pedidos GET /salud/lista 200 3ms',
+    '2026-11-27T19:40:09-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 19ms'
+  ];
+  const DANADO=MUESTRA.slice(0,10);
+  DANADO[4]='2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 5O3 2003ms';
+  DANADO[5]='';
+  DANADO[7]='2026-11-27T19:40:05-05:00 FATAL pedidos GET /api/v1/pedidos 503 2001ms';
+  DANADO[8]='2026-11-27T19:40:06-05:00 INFO';
+  const MALAS=[5,6,8,9];                     // líneas dañadas de danado.log (se numeran desde 1)
+  const METODOS=['GET','POST','PUT','PATCH','DELETE'];
+  const MSG_SO={win:'El sistema no puede encontrar el archivo especificado. (os error 2)',lin:'No such file or directory (os error 2)'};
+  // Reproduce leer_linea: devuelve {pet:{estado,ms}|null} o {err:[variante, dato]}
+  function partir(t){const i=t.indexOf(' ');return i<0?[t,'']:[t.slice(0,i),t.slice(i+1).replace(/^ +/,'')];}
+  function leer(txt){
+    txt=txt.trim();
+    if(!txt)return {err:['Vacia']};
+    let r=partir(txt)[1];
+    const nv=partir(r);r=nv[1];
+    if(!nv[0])return {err:['FaltaCampo','nivel']};
+    if(!['INFO','WARN','ERROR'].includes(nv[0]))return {err:['NivelDesconocido',nv[0]]};
+    const sv=partir(r);r=sv[1];
+    if(!sv[0])return {err:['FaltaCampo','servicio']};
+    if(!r)return {err:['FaltaCampo','evento']};
+    const pr=partir(r);
+    if(!METODOS.includes(pr[0]))return {pet:null,nivel:nv[0]};
+    const ru=partir(pr[1]);
+    if(!ru[0])return {err:['FaltaCampo','ruta']};
+    const es=partir(ru[1]);
+    if(!es[0])return {err:['FaltaCampo','estado']};
+    const estado=/^\d+$/.test(es[0])?parseInt(es[0],10):NaN;
+    if(!(estado>=100&&estado<=599))return {err:['EstadoInvalido',es[0]]};
+    const du=partir(es[1]);
+    if(!du[0])return {err:['FaltaCampo','duración']};
+    const m=/^(\d+)ms$/.exec(du[0]);
+    if(!m)return {err:['DuracionInvalida',du[0]]};
+    return {pet:{estado:estado,ms:parseInt(m[1],10)},nivel:nv[0]};
+  }
+  const display=e=>{switch(e[0]){
+    case 'Vacia':return 'línea vacía';
+    case 'FaltaCampo':return 'falta el campo '+e[1];
+    case 'NivelDesconocido':return 'nivel desconocido: "'+e[1]+'"';
+    case 'EstadoInvalido':return 'estado HTTP inválido: "'+e[1]+'"';
+    case 'DuracionInvalida':return 'duración inválida: "'+e[1]+'"';
+  }};
+  const debug=e=>e.length>1?e[0]+'("'+e[1]+'")':e[0];
+  const reparadas={5:false,6:false,8:false,9:false};
+  function armarRep(){
+    const c=$('#r8l2-rep');
+    c.querySelectorAll('label').forEach(l=>l.remove());
+    MALAS.forEach(n=>{
+      const l=document.createElement('label');
+      const i=document.createElement('input');i.type='checkbox';i.checked=reparadas[n];i.setAttribute('aria-label','Arreglar la línea '+n);
+      i.addEventListener('change',()=>{reparadas[n]=i.checked;pintar();});
+      l.appendChild(i);l.appendChild(document.createTextNode(String(n)));c.appendChild(l);
+    });
+  }
+  function lineasActuales(){
+    const a=$('#r8l2-arch').value;
+    if(a==='mue')return MUESTRA.slice();
+    if(a==='no')return null;
+    return DANADO.map((t,i)=>reparadas[i+1]?MUESTRA[i]:t);
+  }
+  const corta=t=>t.replace(/^2026-11-27T(\d\d:\d\d:\d\d)-05:00 /,'$1 ').replace('/api/v1/pedidos','…/pedidos').replace('sin conexión a la base de datos','sin conexión…');
+  const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  function pintar(){
+    const a=$('#r8l2-arch').value,modo=$('#r8l2-modo').value,so=$('#r8l2-so').value;
+    const nombre={dan:'registros/danado.log',mue:'registros/muestra.log',no:'registros/no-existe.log'}[a];
+    const rep=$('#r8l2-rep');rep.style.display=a==='dan'?'':'none';
+    const L=lineasActuales();
+    let sal='',nota='';
+    if(!L){
+      $('#r8l2-lin').innerHTML='<span class="r8l2-l r8l2-mala">(el archivo no existe)</span>';
+      const m=MSG_SO[so];
+      if(modo==='est'){sal='2. Con thiserror, modo estricto:\n  '+nombre+': no se pudo leer '+nombre+': '+m;nota='El error es de otra clase: no hay líneas que leer. analizar_estricto lo convierte en ErrorDeArchivo::Lectura, con la ruta, y la causa (el io::Error) queda guardada con source().';}
+      else if(modo==='tol'){sal='Error: no se pudo leer '+nombre+'\n\nCaused by:\n    '+m+'\n(código de salida 1)';nota='El modo tolerante tolera líneas dañadas, no un archivo ausente: el ? del principio devuelve el Err y main lo imprime con «Caused by:».';}
+      else{sal='4. Con anyhow, con contexto:\n  cadena completa: no se pudo abrir el registro '+nombre+': '+m+'\n    0: no se pudo abrir el registro '+nombre+'\n    1: '+m;nota='with_context agregó una frase («no se pudo abrir el registro…») y dejó el io::Error como causa: la cadena tiene dos eslabones.';}
+      $('#r8l2-sal').textContent=sal;$('#r8l2-out').textContent=nota;return;
+    }
+    const R=L.map(leer);
+    const malas=[];R.forEach((r,i)=>{if(r.err)malas.push(i);});
+    const primera=malas.length?malas[0]:-1;
+    // resumen (igual que Resumen::agregar)
+    let pet=0,ilegibles=malas.length;R.forEach(r=>{if(r.pet)pet++;});
+    $('#r8l2-lin').innerHTML=L.map((t,i)=>{
+      let cl='r8l2-ok',marca='';
+      if(R[i].err){cl='r8l2-mala';marca='  ← '+display(R[i].err);}
+      if(modo!=='tol'&&primera>=0){if(i===primera)cl+=' r8l2-aqui';else if(i>primera)cl+=' r8l2-corte';}
+      return '<span class="r8l2-l '+cl+'"><em>'+String(i+1).padStart(2,' ')+'</em>'+esc(corta(t)||'(vacía)')+esc(marca)+'</span>';
+    }).join('');
+    if(modo==='est'){
+      sal='2. Con thiserror, modo estricto:\n  '+nombre+': '+(primera<0?'bien, '+L.length+' líneas':'línea '+(primera+1)+': '+display(R[primera].err));
+      nota=primera<0?'Ninguna línea falla: el modo estricto devuelve el resumen.':'El modo estricto se detiene en la primera línea mala (la resaltada) y no mira el resto: '+(L.length-primera-1)+' líneas quedan sin leer. Arregla esa línea y el error pasa a la siguiente.';
+    }else if(modo==='tol'){
+      sal='3. Con thiserror, modo tolerante:\n  '+L.length+' líneas, '+pet+' peticiones, '+ilegibles+' ilegibles';
+      malas.forEach(i=>{sal+='\n  línea '+(i+1)+': '+display(R[i].err)+'  ['+debug(R[i].err)+']';});
+      nota=malas.length?'El modo tolerante lee todo el archivo: cuenta '+ilegibles+' líneas ilegibles y guarda cada error con su número. Arreglar una línea la saca de la lista y la suma a las peticiones (o a los mensajes).':'No quedan líneas dañadas: la lista de errores está vacía.';
+    }else{
+      if(primera<0){sal='4. Con anyhow, con contexto:\n  bien: '+L.length+' líneas, '+pet+' peticiones';nota='Sin errores, el contexto no se usa: with_context solo construye su mensaje cuando hay un Err.';}
+      else{sal='4. Con anyhow, con contexto:\n  en la línea '+(primera+1)+'\n  cadena completa: en la línea '+(primera+1)+': '+display(R[primera].err);nota='«{e}» imprime solo la frase de arriba; «{e:#}» imprime toda la cadena, con la causa al final. Es la diferencia entre el mensaje del último contexto y el del error original.';}
+    }
+    $('#r8l2-sal').textContent=sal;
+    $('#r8l2-out').textContent=nota;
+  }
+  ['#r8l2-arch','#r8l2-modo','#r8l2-so'].forEach(id=>$(id).addEventListener('change',pintar));
+  armarRep();pintar();
+})();
+</script>
+</body>
+</html>

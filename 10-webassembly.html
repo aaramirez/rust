@@ -1,0 +1,945 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WebAssembly · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="webassembly">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 10 DE 11</span><h1>Rust en la web: WebAssembly</h1><p class="lede">Gonzalo Zambrano terminó el analizador de registros, pero sus compañeros de soporte no tienen Rust instalado ni quieren tenerlo: solo quieren abrir una página, soltar el archivo del incidente y ver el resumen. WebAssembly lo hace posible: un formato binario que el navegador valida y compila a código de máquina, y al que Rust sabe compilar sin recolector de basura y sin tiempo de ejecución. En este capítulo compilas el mismo analizador a un módulo de 20.322 bytes, lo llamas desde JavaScript, lo corres dentro de la página y lo mides contra una versión escrita en JavaScript, para saber cuándo vale la pena y cuándo no.</p></header>
+<section><h2>Qué es WebAssembly: una máquina virtual de pila dentro del navegador</h2><div class="prose"><p>El analizador de Gonzalo Zambrano ya resume los 180.096 registros de la noche del incidente INC-118 (el de Black Friday, con 14.100 peticiones malas) en una fracción de segundo. Pero lo corre un ingeniero con Rust instalado. El equipo de soporte, que también quiere mirar el registro, abre el navegador y nada más. La pregunta de este capítulo es si el mismo código de Rust, el que ya compila y pasa sus pruebas, puede correr dentro de una página web.</p></div><div class="analogia"><b>Imagínalo así</b><p>Imagina una oficina sin puertas, con una sola ventanilla. Quien está afuera solo puede pasar papelitos con números; quien está adentro trabaja en su propio escritorio, con sus propias carpetas, y no puede asomarse a ninguna otra oficina. Para pedirle algo, afuera escriben los datos en una carpeta que la oficina les presta, anotan en qué estante la dejaron y pasan por la ventanilla solo ese número. Adentro leen la carpeta, trabajan y devuelven números por la misma ventanilla. <b>WebAssembly</b> es esa oficina: un programa que vive aislado y solo se comunica con el exterior por una ventanilla de números.</p></div><div class="prose"><p><b>WebAssembly</b> (<i>WebAssembly</i>, abreviado <b>Wasm</b>: «ensamblador web») es un formato de código binario para una <b>máquina virtual de pila</b> (<i>stack-based virtual machine</i>: una máquina imaginaria que hace sus cuentas con una pila de valores, como una calculadora de las de notación polaca). No es un lenguaje que escribas a mano: es el <i>destino</i> al que otros lenguajes, entre ellos Rust, C, C++ y Go, se compilan. El navegador recibe el archivo <code>.wasm</code>, lo <b>valida</b> (comprueba, antes de correr nada, que cada instrucción recibe operandos del tipo correcto), lo compila a código de máquina de tu procesador y lo ejecuta. Cómo es el formato por dentro (las secciones, los tipos, el control estructurado y la validación) está en <a href="https://aaramirez.github.io/compiladores/11-webassembly.html" target="_blank" rel="noopener">Compiladores, capítulo 11</a>; aquí basta con tres ideas.</p><ol class="steps"><li><span><b>Un módulo</b> (<i>module</i>) es el archivo <code>.wasm</code>: una lista de funciones, una memoria y lo que importa y exporta. Se <b>instancia</b> (<i>instantiate</i>): el navegador crea una copia viva, con su propia memoria.</span></li><li><span><b>En la primera versión del estándar solo hay cuatro tipos de números</b>: enteros de 32 y 64 bits (<code>i32</code>, <code>i64</code>) y decimales de 32 y 64 bits (<code>f32</code>, <code>f64</code>). Las versiones posteriores sumaron vectores (<code>v128</code>) y referencias, pero este módulo solo usa números. Un texto, una lista o un <code>struct</code> no existen en la frontera: hay que convertirlos en números y en bytes.</span></li><li><span><b>La memoria es un solo arreglo de bytes</b>, la <b>memoria lineal</b> (<i>linear memory</i>), que el módulo lee y escribe por su dirección y que el exterior también puede ver. Es lo único que el módulo puede tocar; lo demás, solo si el anfitrión se lo da.</span></li></ol><p>Ese aislamiento hace que sea seguro correr un <code>.wasm</code> de cualquiera: es una <b>caja de arena</b> (<i>sandbox</i>). Un módulo no puede leer tus archivos, abrir conexiones ni cambiar la página a menos que el anfitrión (<i>host</i>: el programa que lo carga, aquí el navegador) le entregue una función para hacerlo. El módulo del analizador, de hecho, no pide nada: no importa ninguna función.</p></div><figure class="fig fig-arquitectura" id="10-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 390" style="min-width:740px" role="img" aria-label="Del código Rust a la página. A la izquierda, el código Rust: la biblioteca analizador y el archivo wasm/src/lib.rs con funciones extern C. El comando cargo build con el destino wasm32-unknown-unknown lo compila a un archivo .wasm de 20.322 bytes. El navegador lo baja con fetch. Dentro del navegador hay dos mundos separados por una frontera por la que solo pasan números: JavaScript, que llama a reservar, analizar_texto y campo, y la instancia del módulo Wasm con su memoria lineal. JavaScript puede cambiar la página (el DOM); el módulo Wasm no puede tocarla directamente.">
+<defs>
+<marker id="f10d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f10d1-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f10d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">DEL CÓDIGO RUST A LA PÁGINA</text>
+<rect x="10" y="120" width="170" height="130" rx="8" class="c-fis"/>
+<text x="95.0" y="151.0" class="t t-b k-fis" text-anchor="middle">Código Rust</text>
+<text x="95.0" y="170.0" class="t t-s" text-anchor="middle">analizador</text>
+<text x="95.0" y="189.0" class="t t-s" text-anchor="middle">(la biblioteca)</text>
+<text x="95.0" y="208.0" class="t t-s" text-anchor="middle">wasm/src/lib.rs</text>
+<text x="95.0" y="227.0" class="t t-s" text-anchor="middle">funciones extern "C"</text>
+<path d="M180 185H250" class="ln" marker-end="url(#f10d1-f)"/>
+<text x="215" y="172" class="t t-s t-m" text-anchor="middle">compila</text>
+<rect x="250" y="140" width="130" height="90" rx="8" class="c-fis"/>
+<text x="315.0" y="169.0" class="t t-b k-fis" text-anchor="middle">.wasm</text>
+<text x="315.0" y="189.0" class="t t-s" text-anchor="middle">analizador_wasm</text>
+<text x="315.0" y="209.0" class="t t-s" text-anchor="middle">20.322 bytes</text>
+<text x="215" y="282" class="t t-s t-mono t-m" text-anchor="middle">cargo build --release --target wasm32-unknown-unknown</text>
+<path d="M380 185H420" class="ln" marker-end="url(#f10d1-a)"/>
+<text x="400" y="172" class="t t-s t-m" text-anchor="middle">fetch</text>
+<rect x="420" y="40" width="470" height="330" rx="12" class="d-inet"/>
+<text x="436" y="62" class="t t-xs k-inet" text-anchor="start">NAVEGADOR</text>
+<rect x="440" y="100" width="150" height="76" rx="8" class="c-red"/>
+<text x="515.0" y="123.0" class="t t-b k-red" text-anchor="middle">JavaScript</text>
+<text x="515.0" y="142.0" class="t t-s" text-anchor="middle">index.html</text>
+<text x="515.0" y="161.0" class="t t-s" text-anchor="middle">TextEncoder, fetch</text>
+<rect x="750" y="100" width="130" height="180" rx="10" class="c-fis"/>
+<text x="815" y="124" class="t t-b t-s k-fis" text-anchor="middle">Instancia Wasm</text>
+<text x="815" y="142" class="t t-s" text-anchor="middle">memoria lineal</text>
+<text x="815" y="170" class="t t-s t-mono" text-anchor="middle">reservar</text>
+<text x="815" y="188" class="t t-s t-mono" text-anchor="middle">analizar_texto</text>
+<text x="815" y="206" class="t t-s t-mono" text-anchor="middle">campo</text>
+<text x="815" y="224" class="t t-s t-mono" text-anchor="middle">liberar</text>
+<text x="815" y="260" class="t t-s t-m" text-anchor="middle">importa: nada</text>
+<path d="M670 78V346" class="ln ln-d" style="stroke:var(--warm);stroke-width:2"/>
+<text x="670" y="90" class="t t-xs k-warm" text-anchor="middle" style="paint-order:stroke;stroke:var(--d-inet-s);stroke-width:5px;stroke-linejoin:round">frontera</text>
+<path d="M592 126H748" class="ln" marker-end="url(#f10d1-f)"/>
+<text x="670" y="120" class="t t-s t-mono" text-anchor="middle" style="paint-order:stroke;stroke:var(--d-inet-s);stroke-width:5px;stroke-linejoin:round">reservar(n)</text>
+<path d="M592 152H748" class="ln" marker-end="url(#f10d1-f)"/>
+<text x="670" y="146" class="t t-s t-mono" text-anchor="middle" style="paint-order:stroke;stroke:var(--d-inet-s);stroke-width:5px;stroke-linejoin:round">analizar_texto(dir, n)</text>
+<path d="M748 178H592" class="ln" marker-end="url(#f10d1-r)"/>
+<text x="670" y="172" class="t t-s t-mono" text-anchor="middle" style="paint-order:stroke;stroke:var(--d-inet-s);stroke-width:5px;stroke-linejoin:round">campo(i) → número</text>
+<text x="670" y="340" class="t t-s k-warm" text-anchor="middle" style="paint-order:stroke;stroke:var(--d-inet-s);stroke-width:5px;stroke-linejoin:round">solo números: i32, i64, f32, f64</text>
+<rect x="440" y="250" width="150" height="50" rx="8" class="caja"/>
+<text x="515.0" y="279.0" class="t t-b t-s" text-anchor="middle">La página (DOM)</text>
+<path d="M515 176V250" class="ln" marker-end="url(#f10d1-r)"/>
+<text x="523" y="218" class="t t-s t-m" text-anchor="start">cambia el texto</text>
+<path d="M750 270L594 280" class="ln ln-d" style="stroke:var(--warm)"/>
+<text x="670" y="292" class="t t-s k-warm" text-anchor="middle" style="paint-order:stroke;stroke:var(--d-inet-s);stroke-width:5px;stroke-linejoin:round">✕ no toca el DOM</text>
+</svg></div><figcaption><b>Del código Rust a la página.</b> A la izquierda, el código Rust (la biblioteca <code>analizador</code> y <code>wasm/src/lib.rs</code>, con funciones <code>extern "C"</code>). <code>cargo build</code> con el destino <code>wasm32-unknown-unknown</code> lo compila a un <code>.wasm</code> de 20.322 bytes, que el navegador baja con <code>fetch</code>. Dentro del navegador hay dos mundos separados por una <b>frontera</b> por la que solo pasan números: JavaScript, que llama a <code>reservar</code>, <code>analizar_texto</code> y <code>campo</code>, y la instancia del módulo, con su memoria lineal. JavaScript puede cambiar la página (el <b>DOM</b>, <i>Document Object Model</i>: el árbol de elementos que la forma); el módulo no puede tocarla directamente.</figcaption></figure><div class="prose"><p>Dos aclaraciones que evitan confusiones. Wasm no es «Rust para la web»: es un formato que muchos lenguajes producen, y Rust es solo uno, aunque de los que mejor encajan porque no necesita <b>recolector de basura</b> (<i>garbage collector</i>) ni un tiempo de ejecución grande que viaje dentro del archivo. Y Wasm no reemplaza a JavaScript: lo acompaña. JavaScript sigue siendo quien carga el módulo, toca la página y atiende los clics.</p></div></section>
+<section><h2>De asm.js (2013) a WebAssembly (2017)</h2><div class="prose"><p>La idea de correr código compilado en el navegador es anterior. En 2013, Mozilla propuso <b>asm.js</b>: un subconjunto de JavaScript, escrito de tal forma que los motores podían reconocerlo y compilarlo casi como código nativo. Servía, pero tenía un costo que se hizo evidente: había que bajar y <i>analizar</i> un JavaScript enorme, y en un teléfono ese análisis se volvía el cuello de botella. El 17 de junio de 2015, Brendan Eich, el creador de JavaScript, anunció que empezaba el trabajo entre navegadores para un formato binario más compacto y rápido de analizar: WebAssembly, con el sufijo <code>.wasm</code>.</p><p>Según la tabla de compatibilidad de MDN (<i>Mozilla Developer Network</i>, la documentación web de Mozilla), Firefox 52 y Chrome 57 lo activaron en marzo de 2017; Safari 11 y Edge 16 siguieron ese otoño. En noviembre de 2017, los grupos de los cuatro motores acordaron que el diseño inicial (el <b>MVP</b>, <i>minimum viable product</i>: la versión mínima útil) estaba completo. El 5 de diciembre de 2019, el W3C (<i>World Wide Web Consortium</i>, el organismo de estándares de la web) publicó WebAssembly 1.0 como Recomendación. El estándar sigue avanzando: el 17 de septiembre de 2025 se anunció la versión 3.0, con memorias de 64 bits, memorias múltiples y recolección de basura administrada por el motor, entre otras cosas.</p></div><figure class="fig fig-comparacion" id="10-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 320" style="min-width:800px" role="img" aria-label="Línea de tiempo de WebAssembly y Rust. 2013: asm.js, un subconjunto de JavaScript propuesto por Mozilla. 17 de junio de 2015: se anuncia WebAssembly como trabajo entre navegadores. Marzo de 2017: Firefox 52 y Chrome 57 traen la primera versión. Noviembre de 2017: los cuatro motores principales lo soportan. 5 de diciembre de 2019: el W3C publica WebAssembly 1.0 como Recomendación. 2024: WASI 0.2 y el modelo de componentes. 2025: el 21 de julio se anuncia el cierre de la organización rustwasm y el 17 de septiembre se completa Wasm 3.0. Junio de 2026: WASI 0.3 con async nativo.">
+<defs>
+<marker id="f10d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f10d2-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f10d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<path d="M30 165H880" class="ln" marker-end="url(#f10d2-a)"/>
+<circle cx="90" cy="165" r="7" class="c-red"/>
+<path d="M90 158V132" class="ln"/>
+<text x="90" y="62" class="t t-b" text-anchor="middle">2013</text>
+<text x="90" y="80" class="t t-s" text-anchor="middle">asm.js: Mozilla propone</text>
+<text x="90" y="95" class="t t-s" text-anchor="middle">un subconjunto de JavaScript</text>
+<text x="90" y="110" class="t t-s" text-anchor="middle">que los motores optimizan</text>
+<circle cx="190" cy="165" r="7" class="c-red"/>
+<path d="M190 172V198" class="ln"/>
+<text x="190" y="220" class="t t-b" text-anchor="middle">17-6-2015</text>
+<text x="190" y="238" class="t t-s" text-anchor="middle">Se anuncia WebAssembly:</text>
+<text x="190" y="253" class="t t-s" text-anchor="middle">empieza el trabajo conjunto</text>
+<text x="190" y="268" class="t t-s" text-anchor="middle">entre los navegadores</text>
+<circle cx="290" cy="165" r="7" class="c-red"/>
+<path d="M290 158V132" class="ln"/>
+<text x="290" y="62" class="t t-b" text-anchor="middle">Marzo de 2017</text>
+<text x="290" y="80" class="t t-s" text-anchor="middle">Firefox 52 y Chrome 57</text>
+<text x="290" y="95" class="t t-s" text-anchor="middle">traen la primera versión</text>
+<text x="290" y="110" class="t t-s" text-anchor="middle">(el MVP)</text>
+<circle cx="390" cy="165" r="7" class="c-red"/>
+<path d="M390 172V198" class="ln"/>
+<text x="390" y="220" class="t t-b" text-anchor="middle">Noviembre de 2017</text>
+<text x="390" y="238" class="t t-s" text-anchor="middle">Los cuatro motores lo</text>
+<text x="390" y="253" class="t t-s" text-anchor="middle">soportan: Chrome, Edge,</text>
+<text x="390" y="268" class="t t-s" text-anchor="middle">Firefox y Safari</text>
+<circle cx="490" cy="165" r="7" class="c-red"/>
+<path d="M490 158V132" class="ln"/>
+<text x="490" y="62" class="t t-b" text-anchor="middle">5-12-2019</text>
+<text x="490" y="80" class="t t-s" text-anchor="middle">El W3C publica</text>
+<text x="490" y="95" class="t t-s" text-anchor="middle">WebAssembly 1.0 como</text>
+<text x="490" y="110" class="t t-s" text-anchor="middle">Recomendación</text>
+<circle cx="590" cy="165" r="7" class="c-enl"/>
+<path d="M590 172V198" class="ln"/>
+<text x="590" y="220" class="t t-b" text-anchor="middle">2024</text>
+<text x="590" y="238" class="t t-s" text-anchor="middle">WASI 0.2 y el modelo de</text>
+<text x="590" y="253" class="t t-s" text-anchor="middle">componentes; Rust suma</text>
+<text x="590" y="268" class="t t-s" text-anchor="middle">wasm32-wasip2</text>
+<circle cx="690" cy="165" r="7" class="c-fis"/>
+<path d="M690 158V132" class="ln"/>
+<text x="690" y="62" class="t t-b" text-anchor="middle">2025</text>
+<text x="690" y="80" class="t t-s" text-anchor="middle">21-7: se anuncia el cierre</text>
+<text x="690" y="95" class="t t-s" text-anchor="middle">de rustwasm; 17-9: Wasm 3.0</text>
+<text x="690" y="110" class="t t-s" text-anchor="middle">(GC, memoria de 64 bits)</text>
+<circle cx="790" cy="165" r="7" class="c-enl"/>
+<path d="M790 172V198" class="ln"/>
+<text x="790" y="220" class="t t-b" text-anchor="middle">Junio de 2026</text>
+<text x="790" y="238" class="t t-s" text-anchor="middle">WASI 0.3: async nativo</text>
+<text x="790" y="253" class="t t-s" text-anchor="middle">en el modelo de</text>
+<text x="790" y="268" class="t t-s" text-anchor="middle">componentes</text>
+<text x="30" y="304" class="t t-s t-m" text-anchor="start">Azul: el estándar y los navegadores · Verde: WASI, fuera del navegador · Ámbar: el mundo de Rust</text>
+</svg></div><figcaption><b>Línea de tiempo de WebAssembly.</b> De izquierda a derecha, con azul para el estándar y los navegadores, verde para WASI (Wasm fuera del navegador) y ámbar para el mundo de Rust: asm.js (2013), el anuncio (17-6-2015), Firefox 52 y Chrome 57 (marzo de 2017), los cuatro motores (noviembre de 2017), Wasm 1.0 como Recomendación (5-12-2019), WASI 0.2 (2024), el cierre de la organización <code>rustwasm</code> y Wasm 3.0 (2025) y WASI 0.3 (junio de 2026).</figcaption></figure><div class="prose"><p>Rust llegó pronto: en 2018 se creó un grupo de trabajo oficial de Rust y WebAssembly, y de él salieron las herramientas que verás en la sección siguiente. Ese grupo se archivó en 2024 por inactividad, y en 2025 se anunció el cierre de la organización <code>rustwasm</code> de GitHub; las herramientas que siguen vivas, <code>wasm-bindgen</code> y <code>wasm-pack</code>, se mudaron a una organización propia. Es una buena advertencia general sobre este ecosistema: cambia rápido, y una guía de 2019 puede mandarte a un sitio que ya no se mantiene.</p></div></section>
+<section><h2>De Rust a Wasm: el destino <code>wasm32-unknown-unknown</code>, <code>wasm-bindgen</code> y <code>wasm-pack</code></h2><div class="prose"><p>Compilar a Wasm es compilar para otra «plataforma», igual que compilarías para otro sistema operativo: eliges un <b>destino</b> (<i>target</i>). El destino mínimo se llama <code>wasm32-unknown-unknown</code>: procesador de Wasm de 32 bits, sin fabricante y sin sistema operativo. Se agrega con <code>rustup</code> (el cap. 3 explica esa herramienta) y se usa con <code>cargo build --target</code>. Hay que saber qué trae y qué no. Según la documentación de <code>rustc</code>, la biblioteca estándar existe, pero casi todo lo que necesita un sistema operativo no funciona: <code>println!</code> no hace nada, <code>std::fs</code> siempre devuelve errores y <code>std::thread::spawn</code> entra en pánico (por eso el Rayon del <a href="https://aaramirez.github.io/rust/09-concurrencia.html" target="_blank" rel="noopener">capítulo 9</a> no sirve tal cual aquí). Sí funcionan <code>core</code>, <code>alloc</code> y las partes de <code>std</code> que solo calculan, sin pedirle nada al sistema: números, cadenas, <code>Vec</code>, <code>HashMap</code> (que vive en <code>std</code>, no en <code>alloc</code>), iteradores y todo el sistema de tipos. Es exactamente lo que necesita el analizador, que solo recibe texto y devuelve cifras.</p><p>El paquete <code>wasm/</code> del proyecto es el puente. Tiene su propio <code>Cargo.toml</code>, con una línea nueva:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">[lib]</span>
+<span class="ln">crate-type = ["cdylib"]</span>
+<span class="ln"></span>
+<span class="ln">[dependencies]</span>
+<span class="ln">analizador = { path = ".." }</span>
+<span class="ln"></span>
+<span class="ln">[profile.release]</span>
+<span class="ln">opt-level = "s"</span>
+<span class="ln">lto = true</span>
+<span class="ln">codegen-units = 1</span>
+<span class="ln">panic = "abort"</span>
+<span class="ln">strip = true</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>crate-type = ["cdylib"]</code> pide una biblioteca dinámica «para otros lenguajes», que en este destino es el <code>.wasm</code>. El perfil <code>release</code> busca un archivo <b>pequeño</b>, porque el navegador lo descarga entero antes de ejecutarlo: <code>opt-level = "s"</code> optimiza el tamaño, <code>lto</code> (<i>link-time optimization</i>, optimización al enlazar) elimina lo que no se usa, <code>panic = "abort"</code> evita llevar la maquinaria de desenrollar la pila y <code>strip</code> quita los nombres de depuración. Sin esas líneas, el mismo módulo en <i>release</i> pesa <b>1.605.643 bytes</b>, y en modo depuración, <b>2.017.350</b>; con ellas, <b>20.322 bytes</b>: unas 100 veces menos que en depuración y unas 80 veces menos que el <i>release</i> sin ajustar.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Compila el analizador a WebAssembly y mide el módulo</h3></div><p>Necesitas Rust (el <a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">capítulo 3</a> explica cómo instalarlo) y el proyecto <code>analizador-rs</code>. Desde su carpeta:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>rustup target add wasm32-unknown-unknown</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd wasm</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo build --release --target wasm32-unknown-unknown</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo build --target wasm32-unknown-unknown</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Mira el tamaño de los dos archivos que quedan en <code>target/wasm32-unknown-unknown/</code>, el de <code>release/</code> y el de <code>debug/</code>, llamados <code>analizador_wasm.wasm</code>:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>Get-ChildItem target\wasm32-unknown-unknown -Recurse -Filter analizador_wasm.wasm | Select-Object FullName, Length</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>ls -l target/wasm32-unknown-unknown/release/analizador_wasm.wasm target/wasm32-unknown-unknown/debug/analizador_wasm.wasm</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Después abre <code>wasm/Cargo.toml</code>, cambia <code>opt-level = "s"</code> por <code>opt-level = "z"</code> y compila otra vez en <i>release</i>.</p><p><b>Qué observar:</b> el módulo de <i>release</i> mide 20.322 bytes y el de depuración, 2.017.350 (el mismo tamaño en cualquier máquina con la misma versión de Rust; los bytes exactos pueden diferir, porque el archivo incrusta rutas como <code>src\lib.rs</code>). Si quitas del <code>Cargo.toml</code> las líneas del perfil <code>release</code> y compilas otra vez en <i>release</i>, el módulo pasa a 1.605.643 bytes. Con <code>"z"</code> el resultado es un poco mayor, 20.692 bytes: <code>"s"</code> y <code>"z"</code> optimizan el tamaño con distinta agresividad y a veces ganan o pierden poco, así que conviene medir. Fíjate también en que <code>cargo</code> no descargó nada de crates.io: <code>analizador-wasm</code> solo depende de la biblioteca del proyecto.</p></div><div class="prose"><p>Para que JavaScript pueda llamar al módulo, las funciones se exportan con <code>extern "C"</code> (la convención de llamadas de C, que Wasm usa como lingua franca) y <code>#[unsafe(no_mangle)]</code> (que mantiene el nombre tal cual, para que JavaScript lo encuentre). Con este camino «a mano» tú escribes el pegamento. Hay dos herramientas que lo escriben por ti.</p><p><b><code>wasm-bindgen</code></b> (<i>wasm-bindgen</i>, «enlace entre Wasm y JavaScript») es una biblioteca y una herramienta de línea de comandos. Anotas tu función con <code>#[wasm_bindgen]</code> y ella genera el <b>código pegamento</b> (<i>glue code</i>): un archivo <code>.js</code> que convierte un <code>&amp;str</code> o un <code>String</code> en bytes en la memoria y de vuelta, y un <code>.d.ts</code> con los tipos para TypeScript. Con ella el analizador se escribiría así (sin ejecutar aquí, solo para que veas la diferencia):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">use wasm_bindgen::prelude::*;</span>
+<span class="ln"></span>
+<span class="ln">#[wasm_bindgen]</span>
+<span class="ln">pub fn analizar(texto: &amp;str) -&gt; String {</span>
+<span class="ln">    analizador::analizar(texto).to_string()</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><b><code>wasm-pack</code></b> (<i>wasm-pack</i>) es el director de orquesta: un solo comando, <code>wasm-pack build --target web</code>, ejecuta <code>cargo</code>, luego <code>wasm-bindgen</code> y deja una carpeta <code>pkg/</code> con el <code>.wasm</code>, el <code>.js</code>, el <code>.d.ts</code> y un <code>package.json</code>, lista para publicarse en npm (el registro de paquetes de JavaScript) o importarse desde un empaquetador. En octubre de 2026, según crates.io, las versiones eran <code>wasm-bindgen</code> 0.2.130 y <code>wasm-pack</code> 0.15.1, y ambas viven hoy en la organización <code>wasm-bindgen</code> de GitHub.</p></div><figure class="fig fig-flujo" id="10-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:740px" role="img" aria-label="Tres caminos de Rust a WebAssembly. Fila 1, a mano, que es lo que hace el proyecto del capítulo: Rust con funciones extern C, cargo build con el destino wasm32-unknown-unknown, el archivo .wasm y un JavaScript escrito a mano que reserva, copia y lee los números. Fila 2, con wasm-bindgen: Rust con la anotación wasm_bindgen, cargo build, un .wasm crudo, la herramienta wasm-bindgen y, como resultado, el .wasm más un archivo .js y un .d.ts que ya son el pegamento. Fila 3, con wasm-pack: un solo comando hace cargo, wasm-bindgen y wasm-opt y deja una carpeta pkg lista para npm o un empaquetador.">
+<defs>
+<marker id="f10d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f10d3-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f10d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<text x="30" y="30" class="t t-xs t-m" text-anchor="start">1 · A MANO (LO QUE HACE EL PROYECTO DEL CAPÍTULO)</text>
+<text x="870" y="30" class="t t-xs k-warm" text-anchor="end">el camino de los laboratorios</text>
+<rect x="30" y="40" width="156" height="66" rx="8" class="c-fis"/>
+<text x="108.0" y="62.0" class="t t-b t-s" text-anchor="middle">Rust</text>
+<text x="108.0" y="77.0" class="t t-s" text-anchor="middle">con extern "C"</text>
+<text x="108.0" y="92.0" class="t t-s" text-anchor="middle">wasm/src/lib.rs</text>
+<path d="M186 73.0H202" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="202" y="40" width="156" height="66" rx="8" class="c-tra"/>
+<text x="280.0" y="62.0" class="t t-b t-s" text-anchor="middle">cargo build --release</text>
+<text x="280.0" y="77.0" class="t t-s" text-anchor="middle">--target</text>
+<text x="280.0" y="92.0" class="t t-s" text-anchor="middle">wasm32-unknown-unknown</text>
+<path d="M358 73.0H374" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="374" y="40" width="156" height="66" rx="8" class="c-enl"/>
+<text x="452.0" y="69.5" class="t t-b t-s" text-anchor="middle">.wasm</text>
+<text x="452.0" y="84.5" class="t t-s" text-anchor="middle">20.322 bytes</text>
+<path d="M530 73.0H546" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="546" y="40" width="156" height="66" rx="8" class="c-red"/>
+<text x="624.0" y="62.0" class="t t-b t-s" text-anchor="middle">JavaScript a mano</text>
+<text x="624.0" y="77.0" class="t t-s" text-anchor="middle">reservar, copiar,</text>
+<text x="624.0" y="92.0" class="t t-s" text-anchor="middle">campo, liberar</text>
+<text x="30" y="140" class="t t-xs t-m" text-anchor="start">2 · CON WASM-BINDGEN (LA ANOTACIÓN HACE EL PEGAMENTO)</text>
+<rect x="30" y="150" width="156" height="66" rx="8" class="c-fis"/>
+<text x="108.0" y="172.0" class="t t-b t-s" text-anchor="middle">Rust con</text>
+<text x="108.0" y="187.0" class="t t-s" text-anchor="middle">#[wasm_bindgen]</text>
+<text x="108.0" y="202.0" class="t t-s" text-anchor="middle">tipos como &amp;str</text>
+<path d="M186 183.0H202" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="202" y="150" width="156" height="66" rx="8" class="c-tra"/>
+<text x="280.0" y="172.0" class="t t-b t-s" text-anchor="middle">cargo build</text>
+<text x="280.0" y="187.0" class="t t-s" text-anchor="middle">--target</text>
+<text x="280.0" y="202.0" class="t t-s" text-anchor="middle">wasm32-unknown-unknown</text>
+<path d="M358 183.0H374" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="374" y="150" width="156" height="66" rx="8" class="c-enl"/>
+<text x="452.0" y="172.0" class="t t-b t-s" text-anchor="middle">.wasm «crudo»</text>
+<text x="452.0" y="187.0" class="t t-s" text-anchor="middle">con metadatos</text>
+<text x="452.0" y="202.0" class="t t-s" text-anchor="middle">de wasm-bindgen</text>
+<path d="M530 183.0H546" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="546" y="150" width="156" height="66" rx="8" class="c-tra"/>
+<text x="624.0" y="172.0" class="t t-b t-s" text-anchor="middle">wasm-bindgen</text>
+<text x="624.0" y="187.0" class="t t-s" text-anchor="middle">la herramienta</text>
+<text x="624.0" y="202.0" class="t t-s" text-anchor="middle">de línea de comandos</text>
+<path d="M702 183.0H718" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="718" y="150" width="156" height="66" rx="8" class="c-enl"/>
+<text x="796.0" y="172.0" class="t t-b t-s" text-anchor="middle">.wasm + .js + .d.ts</text>
+<text x="796.0" y="187.0" class="t t-s" text-anchor="middle">el pegamento ya</text>
+<text x="796.0" y="202.0" class="t t-s" text-anchor="middle">viene escrito</text>
+<text x="30" y="250" class="t t-xs t-m" text-anchor="start">3 · CON WASM-PACK (UN SOLO COMANDO PARA UN PAQUETE)</text>
+<rect x="30" y="260" width="156" height="66" rx="8" class="c-tra"/>
+<text x="108.0" y="282.0" class="t t-b t-s" text-anchor="middle">wasm-pack build</text>
+<text x="108.0" y="297.0" class="t t-s" text-anchor="middle">--target web</text>
+<text x="108.0" y="312.0" class="t t-s" text-anchor="middle">(lo hace todo)</text>
+<path d="M186 293.0H202" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="202" y="260" width="156" height="66" rx="8" class="c-tra"/>
+<text x="280.0" y="282.0" class="t t-b t-s" text-anchor="middle">cargo +</text>
+<text x="280.0" y="297.0" class="t t-s" text-anchor="middle">wasm-bindgen +</text>
+<text x="280.0" y="312.0" class="t t-s" text-anchor="middle">wasm-opt</text>
+<path d="M358 293.0H374" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="374" y="260" width="156" height="66" rx="8" class="c-enl"/>
+<text x="452.0" y="282.0" class="t t-b t-s" text-anchor="middle">pkg/</text>
+<text x="452.0" y="297.0" class="t t-s" text-anchor="middle">.wasm, .js, .d.ts</text>
+<text x="452.0" y="312.0" class="t t-s" text-anchor="middle">y package.json</text>
+<path d="M530 293.0H546" class="ln" marker-end="url(#f10d3-a)"/>
+<rect x="546" y="260" width="156" height="66" rx="8" class="c-red"/>
+<text x="624.0" y="282.0" class="t t-b t-s" text-anchor="middle">npm o un</text>
+<text x="624.0" y="297.0" class="t t-s" text-anchor="middle">empaquetador</text>
+<text x="624.0" y="312.0" class="t t-s" text-anchor="middle">(bundler)</text>
+<text x="30" y="362" class="t t-s t-m" text-anchor="start">Versiones de octubre de 2026: wasm-bindgen 0.2.130 y wasm-pack 0.15.1, ambos en la organización wasm-bindgen de GitHub.</text>
+</svg></div><figcaption><b>Tres caminos de Rust a WebAssembly.</b> Fila 1, a mano (la que usa el proyecto): Rust con <code>extern "C"</code>, <code>cargo build</code> con el destino Wasm, el <code>.wasm</code> y un JavaScript escrito a mano que reserva, copia y lee los números. Fila 2, con <code>wasm-bindgen</code>: la anotación <code>#[wasm_bindgen]</code>, un <code>.wasm</code> crudo y la herramienta que genera el <code>.wasm</code> final junto con el <code>.js</code> y el <code>.d.ts</code>. Fila 3, con <code>wasm-pack</code>: un comando que encadena <code>cargo</code>, <code>wasm-bindgen</code> y <code>wasm-opt</code> y deja <code>pkg/</code>, listo para npm o un empaquetador.</figcaption></figure><div class="prose"><p>El curso va por el camino a mano porque deja ver qué pasa de verdad en la frontera. Las herramientas no lo cambian: lo esconden. Y cuando las uses, aparecerá la misma pregunta que ahora: ¿cuántas veces y con cuántos datos cruzas la ventanilla?</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Mira el WebAssembly que genera Rust en Compiler Explorer</h3></div><p>No instalas nada. Abre <a href="https://godbolt.org/" target="_blank" rel="noopener">godbolt.org</a>, elige el lenguaje <b>Rust</b> y un compilador <code>rustc</code> reciente (1.85 o más). En la casilla de opciones del compilador escribe <code>-C opt-level=3 --target wasm32-unknown-unknown --crate-type=cdylib --edition 2024</code> y pega:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">#[unsafe(no_mangle)]</span>
+<span class="ln">pub extern "C" fn suma(a: i32, b: i32) -&gt; i32 {</span>
+<span class="ln">    a + b</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">#[unsafe(no_mangle)]</span>
+<span class="ln">pub extern "C" fn suma_hasta(n: u32) -&gt; u32 {</span>
+<span class="ln">    let mut total = 0;</span>
+<span class="ln">    for i in 1..=n {</span>
+<span class="ln">        total += i;</span>
+<span class="ln">    }</span>
+<span class="ln">    total</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>A la derecha verás el ensamblador que genera para Wasm <b>LLVM</b> (<i>Low Level Virtual Machine</i>, el motor de compilación que Rust comparte con C y C++), muy parecido al texto de WebAssembly (<b>WAT</b>, <i>WebAssembly Text format</i>). Busca <code>suma</code> y después <code>suma_hasta</code>. Cambia <code>opt-level=3</code> por <code>opt-level=0</code> y mira otra vez las dos.</p><p><b>Qué observar:</b> con <code>opt-level=3</code>, <code>suma</code> son cuatro instrucciones de la máquina de pila: <code>local.get 1</code>, <code>local.get 0</code>, <code>i32.add</code> y el fin de la función, sin direcciones ni registros, y de <code>suma_hasta</code> no queda ningún <code>loop</code>: el compilador reemplazó el bucle completo por una fórmula. Con <code>opt-level=0</code>, <code>suma</code> crece a unas 20 líneas (la comprobación de desbordamiento de la suma, que termina en una llamada a <code>panic_const_add_overflow</code>) y <code>suma_hasta</code> es largo y usa <code>block</code>, <code>loop</code> y <code>br_if</code>, las estructuras de control de Wasm (en lugar de saltos libres). Rust no «traduce» tu código: lo optimiza con LLVM y recién entonces lo baja a Wasm.</p></div></section>
+<section><h2>Hablar con JavaScript y con el DOM</h2><div class="prose"><p>Ahora, el problema real: el analizador recibe un <code>&amp;str</code>, y a la frontera solo cruzan números. La solución es la oficina de la analogía: JavaScript pide un bloque de memoria al módulo, escribe allí los bytes del texto y le pasa dos números, la <b>dirección</b> y el <b>largo</b>. El módulo exporta cinco funciones en <code>wasm/src/lib.rs</code>: <code>reservar</code>, <code>liberar</code>, <code>analizar_texto</code>, <code>campo</code> y <code>contar_primos</code> (el cálculo del laboratorio 2). Las que mueven el texto son estas:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">#[unsafe(no_mangle)]</span>
+<span class="ln">pub extern "C" fn reservar(n: usize) -&gt; *mut u8 {</span>
+<span class="ln">    Box::into_raw(vec![0u8; n].into_boxed_slice()).cast::&lt;u8&gt;()</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">#[unsafe(no_mangle)]</span>
+<span class="ln">pub unsafe extern "C" fn analizar_texto(dir: *const u8, n: usize) -&gt; u32 {</span>
+<span class="ln">    // SEGURIDAD: `dir` y `n` describen un bloque que dio `reservar`, ya inicializado</span>
+<span class="ln">    let bytes = unsafe { std::slice::from_raw_parts(dir, n) };</span>
+<span class="ln">    let Ok(texto) = std::str::from_utf8(bytes) else { return 0 };</span>
+<span class="ln">    let resumen = analizar(texto); // la misma función del cap. 4 al 8</span>
+<span class="ln">    /* … se guarda en ULTIMO … */</span>
+<span class="ln">    1</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">#[unsafe(no_mangle)]</span>
+<span class="ln">pub extern "C" fn campo(i: u32) -&gt; f64 { /* 0 líneas, 1 peticiones … 10 promedio, 11 la más lenta */ }</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>(<code>liberar</code> devuelve el bloque.) Hay <code>unsafe</code> porque una dirección que llega de afuera es un puntero crudo, algo que Rust no puede verificar (y <code>from_utf8</code> comprueba que los bytes sean texto válido en <b>UTF-8</b>, <i>Unicode Transformation Format de 8 bits</i>, la forma estándar de guardar texto como bytes): el <a href="https://aaramirez.github.io/rust/11-unsafe-y-ffi.html" target="_blank" rel="noopener">capítulo 11</a> explica cómo se encierra eso con un comentario <code>// SEGURIDAD:</code> y una interfaz pequeña. Fíjate en que <code>analizar</code> es <b>la misma función</b> de siempre: el módulo no tiene una versión «para la web» del análisis.</p><p>Del lado de JavaScript, el pegamento son unas diez líneas:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">const { instance } = await WebAssembly.instantiate(bytes, {});   // el segundo argumento: lo que el módulo importa (nada)</span>
+<span class="ln">const w = instance.exports;</span>
+<span class="ln"></span>
+<span class="ln">function analizar(texto) {</span>
+<span class="ln">  const datos = new TextEncoder().encode(texto);                 // la cadena de JavaScript a bytes UTF-8</span>
+<span class="ln">  const dir = w.reservar(datos.length);                          // el módulo reserva el bloque en SU memoria</span>
+<span class="ln">  new Uint8Array(w.memory.buffer, dir, datos.length).set(datos); // JavaScript escribe los bytes allí</span>
+<span class="ln">  w.analizar_texto(dir, datos.length);                           // el módulo analiza: recibe dos números</span>
+<span class="ln">  w.liberar(dir, datos.length);                                  // se devuelve el bloque</span>
+<span class="ln">  return [0, 1, 2, 3].map((i) =&gt; w.campo(i));                    // y se leen los resultados</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-esquema" id="10-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:740px" role="img" aria-label="La frontera solo deja pasar números, así que el texto viaja por la memoria. Arriba a la izquierda, JavaScript tiene el texto del registro y lo convierte con TextEncoder en 870 bytes. A la derecha, la memoria lineal del módulo, de 18 páginas y 1.179.648 bytes; un bloque de 870 bytes en la dirección 1.114.120 contiene el texto. Debajo, los cinco pasos: reservar devuelve la dirección, JavaScript escribe los bytes, analizar_texto recibe dirección y largo, campo devuelve cada número del resumen y liberar devuelve el bloque. Una advertencia: si la memoria crece, memory.buffer cambia y hay que volver a leerlo.">
+<defs>
+<marker id="f10d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f10d4-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f10d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">LA FRONTERA SOLO DEJA PASAR NÚMEROS: EL TEXTO VIAJA POR LA MEMORIA</text>
+<rect x="20" y="50" width="230" height="110" rx="8" class="c-red"/>
+<text x="135.0" y="77.5" class="t t-b k-red" text-anchor="middle">JavaScript</text>
+<text x="135.0" y="98.5" class="t t-s" text-anchor="middle">texto (cadena UTF-16)</text>
+<text x="135.0" y="119.5" class="t t-s" text-anchor="middle">TextEncoder → Uint8Array</text>
+<text x="135.0" y="140.5" class="t t-s" text-anchor="middle">870 bytes (muestra.log)</text>
+<text x="300" y="56" class="t t-s t-b" text-anchor="start">Memoria lineal del módulo: 18 páginas de 65.536 bytes (64 KiB) = 1.179.648 bytes</text>
+<rect x="300" y="66" width="580" height="30" rx="4" class="caja"/>
+<rect x="300" y="66" width="548" height="30" rx="4" class="c-fis"/>
+<rect x="846" y="66" width="3" height="30" rx="1" class="c-red"/>
+<text x="875" y="112" class="t t-s t-m" text-anchor="end">libre</text>
+<path d="M847 98L360 168" class="ln ln-d"/>
+<path d="M849 98L820 168" class="ln ln-d"/>
+<rect x="300" y="168" width="580" height="46" rx="4" class="caja"/>
+<rect x="360" y="168" width="460" height="46" rx="4" class="c-red"/>
+<text x="590" y="188" class="t t-b t-s k-red" text-anchor="middle">el texto del registro</text>
+<text x="590" y="205" class="t t-s" text-anchor="middle">bloque de 870 bytes</text>
+<text x="330" y="195" class="t t-b t-m" text-anchor="middle">…</text>
+<text x="850" y="195" class="t t-b t-m" text-anchor="middle">…</text>
+<text x="360" y="234" class="t t-s t-mono" text-anchor="middle">dir = 1.114.120</text>
+<text x="820" y="234" class="t t-s t-mono" text-anchor="middle">dir + n = 1.114.990</text>
+<path d="M250 140H280V191H358" class="ln" marker-end="url(#f10d4-r)"/>
+<text x="266" y="134" class="t t-b k-red" text-anchor="middle">②</text>
+<rect x="18" y="280" width="165" height="76" rx="8" class="c-fis"/>
+<text x="100" y="302" class="t t-b t-s" text-anchor="middle">① reservar(870)</text>
+<text x="100" y="322" class="t t-s" text-anchor="middle">devuelve la</text>
+<text x="100" y="337" class="t t-s" text-anchor="middle">dirección 1114120</text>
+<path d="M183 318H193" class="ln" marker-end="url(#f10d4-a)"/>
+<rect x="193" y="280" width="165" height="76" rx="8" class="c-red"/>
+<text x="275" y="302" class="t t-b t-s" text-anchor="middle">② escribir</text>
+<text x="275" y="322" class="t t-s" text-anchor="middle">JavaScript copia</text>
+<text x="275" y="337" class="t t-s" text-anchor="middle">los bytes allí</text>
+<path d="M358 318H368" class="ln" marker-end="url(#f10d4-a)"/>
+<rect x="368" y="280" width="165" height="76" rx="8" class="c-fis"/>
+<text x="450" y="302" class="t t-b t-s" text-anchor="middle">③ analizar_texto</text>
+<text x="450" y="322" class="t t-s" text-anchor="middle">(1114120, 870):</text>
+<text x="450" y="337" class="t t-s" text-anchor="middle">Rust lee y cuenta</text>
+<path d="M533 318H543" class="ln" marker-end="url(#f10d4-a)"/>
+<rect x="543" y="280" width="165" height="76" rx="8" class="c-fis"/>
+<text x="625" y="302" class="t t-b t-s" text-anchor="middle">④ campo(0…11)</text>
+<text x="625" y="322" class="t t-s" text-anchor="middle">cada número del</text>
+<text x="625" y="337" class="t t-s" text-anchor="middle">resumen, como f64</text>
+<path d="M708 318H718" class="ln" marker-end="url(#f10d4-a)"/>
+<rect x="718" y="280" width="165" height="76" rx="8" class="c-fis"/>
+<text x="800" y="302" class="t t-b t-s" text-anchor="middle">⑤ liberar</text>
+<text x="800" y="322" class="t t-s" text-anchor="middle">(1114120, 870):</text>
+<text x="800" y="337" class="t t-s" text-anchor="middle">devuelve el bloque</text>
+<text x="450" y="386" class="t t-s" text-anchor="middle">Todo lo que cruza la frontera son números: direcciones, largos y resultados.</text>
+<text x="450" y="410" class="t t-s k-warm" text-anchor="middle">Ojo: si la memoria crece (memory.grow), memory.buffer cambia y hay que volver a leerlo después de reservar.</text>
+</svg></div><figcaption><b>La frontera solo deja pasar números, así que el texto viaja por la memoria.</b> Arriba a la izquierda, JavaScript convierte la cadena en 870 bytes (las 12 líneas de <code>muestra.log</code>). A la derecha, la memoria lineal del módulo, de 18 páginas de 64 KiB (<i>kibibytes</i>: 1 KiB son 1.024 bytes, así que una página son 65.536 bytes) y 1.179.648 bytes en total, con un bloque de 870 bytes en la dirección 1.114.120. Debajo, los cinco pasos: <code>reservar</code> devuelve la dirección, JavaScript escribe los bytes, <code>analizar_texto</code> recibe dirección y largo, <code>campo</code> devuelve cada cifra y <code>liberar</code> devuelve el bloque.</figcaption></figure><div class="prose"><p>Hay un detalle que muerde a todos la primera vez. <code>w.memory.buffer</code> es una vista de la memoria en un momento dado: si el módulo la <b>hace crecer</b> (<code>memory.grow</code>, lo que ocurre cuando <code>reservar</code> necesita más espacio), el navegador deja inválida la vista anterior y entrega otra. Por eso el código lee <code>memory.buffer</code> <i>después</i> de llamar a <code>reservar</code>. Y la memoria de Wasm solo crece: aunque <code>liberar</code> devuelva el bloque al módulo, el navegador no recupera las páginas. El laboratorio lo muestra con el registro de la noche completa.</p></div><div class="lab" id="10-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El analizador de registros compilado a Wasm, corriendo en la página: elige un registro o suelta un archivo y mira el resultado</h3></div><p class="hint">El <code>.wasm</code> de este laboratorio es el real: se compiló de <code>wasm/</code> con Rust 1.100.1 y está incrustado en la página en base64 (20.322 bytes), así que funciona sin red. Elige <code>muestra.log</code>, <code>danado.log</code> o la noche de INC-118 (180.096 líneas, que la página genera con el mismo generador de <code>examples/generar.rs</code>), o suelta un archivo tuyo de texto: no sale de tu computadora. Mira el resumen que calcula el módulo, la franja de memoria donde JavaScript escribió el texto, cuánto cuesta copiarlo y cuánto crece la memoria. Para las tres opciones fijas, la página compara con lo que imprime <code>cargo run --example analizar</code>.</p><style>
+[id="10-lab-1"] .opciones{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+[id="10-lab-1"] .r10l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:4px}
+[id="10-lab-1"] .r10l1-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+@media (min-width:860px){[id="10-lab-1"] .r10l1-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+[id="10-lab-1"] .r10l1-pre{font:500 .78rem/1.55 var(--f-mono);font-variant-ligatures:none;background:var(--paper);border-radius:8px;padding:8px 10px;margin:0;overflow-x:auto;white-space:pre;min-height:3.2em;color:var(--ink)}
+[id="10-lab-1"] .r10l1-soltar{border:2px dashed var(--line);border-radius:10px;padding:10px 12px;background:var(--paper);display:grid;gap:6px;font:500 .85rem var(--f-display);color:var(--muted)}
+[id="10-lab-1"] .r10l1-soltar.r10l1-encima{border-color:var(--accent);background:var(--accent-soft)}
+[id="10-lab-1"] .r10l1-svg{width:100%;max-width:640px;display:block;height:auto;font-family:var(--f-display)}
+[id="10-lab-1"] .r10l1-svg text{fill:var(--muted);font-size:11px}
+[id="10-lab-1"] .r10l1-svg .r10l1-t{fill:var(--ink);font-weight:700}
+[id="10-lab-1"] .r10l1-svg .r10l1-m{font-family:var(--f-mono)}
+[id="10-lab-1"] .r10l1-svg .r10l1-fondo{fill:var(--paper);stroke:var(--line);stroke-width:1}
+[id="10-lab-1"] .r10l1-svg .r10l1-mod{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1}
+[id="10-lab-1"] .r10l1-svg .r10l1-txt{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1.5}
+[id="10-lab-1"] .r10l1-datos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
+[id="10-lab-1"] .r10l1-dato{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;display:grid;gap:2px;min-width:0}
+[id="10-lab-1"] .r10l1-dato b{font:700 1.1rem var(--f-display);color:var(--accent);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+[id="10-lab-1"] .r10l1-dato span{font:500 .72rem var(--f-display);color:var(--muted)}
+[id="10-lab-1"] .r10l1-dato.r10l1-bien b{color:var(--good)}
+[id="10-lab-1"] .r10l1-dato.r10l1-mal b{color:var(--warm)}
+[id="10-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="opciones">
+  <label>Registro que se analiza
+    <select id="r10l1-fuente" aria-label="Registro que se analiza">
+      <option value="muestra" selected>registros/muestra.log (12 líneas)</option>
+      <option value="danado">registros/danado.log (10 líneas, 4 dañadas)</option>
+      <option value="noche">La noche de INC-118 (180.096 líneas, generada aquí)</option>
+      <option value="mio">Un archivo mío (elige uno abajo)</option>
+    </select></label>
+</div>
+<div class="r10l1-soltar" id="r10l1-soltar">
+  <span>Suelta aquí un archivo de texto (<code>.log</code> o <code>.txt</code>) o elígelo con el botón: no sale de tu computadora, lo lee el módulo de esta página.</span>
+  <span><button type="button" id="r10l1-elegir">Elegir un archivo…</button></span>
+</div>
+<div class="btns">
+  <button type="button" id="r10l1-ir" class="primary">Analizar con el .wasm</button>
+  <button type="button" id="r10l1-rein">Reiniciar el módulo</button>
+</div>
+<div class="r10l1-grid">
+  <div>
+    <span class="r10l1-rot">El texto que entra (primeras líneas)</span>
+    <pre class="r10l1-pre" id="r10l1-entra" aria-label="Primeras líneas del registro"></pre>
+  </div>
+  <div>
+    <span class="r10l1-rot">Lo que sale del módulo</span>
+    <pre class="r10l1-pre" id="r10l1-sale" aria-label="Resumen que calcula el módulo"></pre>
+    <span id="r10l1-ver" style="font:700 .8rem var(--f-display)"></span>
+  </div>
+</div>
+<span class="r10l1-rot" style="margin-top:12px">La memoria del módulo, a escala</span>
+<svg class="r10l1-svg" id="r10l1-svg" viewBox="0 0 640 150" role="img" aria-label="La memoria lineal del módulo como una barra. Una franja marca dónde JavaScript escribió el texto del registro."></svg>
+<div class="r10l1-datos">
+  <div class="r10l1-dato"><b id="r10l1-d-wasm">—</b><span>tamaño del .wasm</span></div>
+  <div class="r10l1-dato"><b id="r10l1-d-texto">—</b><span>texto que cruzó la frontera</span></div>
+  <div class="r10l1-dato"><b id="r10l1-d-mem">—</b><span>memoria del módulo</span></div>
+  <div class="r10l1-dato r10l1-bien"><b id="r10l1-d-t">—</b><span>copiar + analizar</span></div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r10l1-out"></span></div></div><div class="prose"><p><b>Y el DOM.</b> El DOM es de JavaScript. Un módulo de Wasm no puede cambiar un <code>&lt;div&gt;</code> por sí mismo: tiene que pedírselo a JavaScript por una función <b>importada</b> o devolverle datos para que él los escriba, como hace <code>index.html</code>. <code>wasm-bindgen</code> y las bibliotecas <code>web-sys</code> y <code>js-sys</code> generan esas importaciones para que desde Rust parezca que llamas al DOM directamente, pero detrás hay una llamada a JavaScript, con su costo. De ahí viene la regla de oro de la sección siguiente: Wasm brilla cuando hace mucho trabajo por cada cruce de la frontera, no cuando cruza mil veces para hacer poco.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Sirve la página del proyecto y mira el módulo desde las herramientas de desarrollo</h3></div><p>Con <code>analizador_wasm.wasm</code> compilado en la práctica de compilar el módulo (la de <code>cargo build --release --target wasm32-unknown-unknown</code>), desde la carpeta <code>analizador-rs</code>:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>Copy-Item wasm\target\wasm32-unknown-unknown\release\analizador_wasm.wasm web\analizador.wasm</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cp wasm/target/wasm32-unknown-unknown/release/analizador_wasm.wasm web/analizador.wasm</code><button type="button" class="copiar">Copiar</button></div></div></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>cd web</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m http.server 8000</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cd web</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m http.server 8000</code><button type="button" class="copiar">Copiar</button></div></div></div><p>(En Windows, si <code>python</code> no se reconoce, prueba <code>py -m http.server 8000</code>.) Abre <code>http://localhost:8000/</code> (no sirve abrir el archivo con doble clic: el navegador no carga <code>.wasm</code> desde <code>file://</code>), pulsa «Usar la muestra de 12 líneas», abre las herramientas de desarrollo (F12), mira la pestaña <b>Red</b> (<i>Network</i>) y recarga. Después, en la <b>Consola</b>, pega:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">WebAssembly.Module.exports(await WebAssembly.compile(await (await fetch('analizador.wasm')).arrayBuffer()))</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Detén el servidor con Ctrl+C.</p><p><b>Qué observar:</b> el resumen es idéntico al de <code>cargo run --example analizar</code>: 12 líneas, 10 peticiones, promedio 432.2 ms, más lenta 2003 ms. En la pestaña Red, <code>analizador.wasm</code> baja como 20 KB de tipo <code>wasm</code>. La consola lista seis exportaciones: las cinco funciones (<code>reservar</code>, <code>liberar</code>, <code>analizar_texto</code>, <code>campo</code> y <code>contar_primos</code>) y <code>memory</code> (la memoria lineal también se exporta, y por eso JavaScript puede escribir en ella). Cambia <code>.exports</code> por <code>.imports</code>: la lista sale vacía, el módulo no le pide nada a JavaScript.</p></div></section>
+<section><h2>Cuándo conviene: cálculo pesado, imágenes, juegos, código existente</h2><div class="prose"><p>WebAssembly suele presentarse como «velocidad casi nativa». Es cierto con matices, y el laboratorio siguiente existe para que los midas en tu máquina. Dos versiones de cada función, en JavaScript y en Wasm, hacen lo mismo y dan el mismo resultado: contar primos por división de prueba (un cálculo numérico puro) y analizar el registro (que mueve texto).</p></div><div class="lab" id="10-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La misma función en JavaScript y en Wasm, con el tiempo de cada una</h3></div><p class="hint">Elige qué función comparar (<code>contar_primos</code>, un cálculo numérico, o <code>analizar</code>, el analizador sobre un registro de texto), el tamaño del trabajo y cuántas corridas, y pulsa Medir. La página corre las dos versiones en tu navegador, una tras otra, con <code>performance.now()</code>, comprueba que dan el mismo resultado y dibuja la mediana de cada una; en la versión de texto, la barra de Wasm incluye el tiempo de copiar el texto a su memoria. Los tiempos dependen de tu máquina y de tu navegador, así que no hay una respuesta única: prueba los dos tamaños extremos y varias corridas.</p><style>
+[id="10-lab-2"] .opciones{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+[id="10-lab-2"] .r10l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:4px}
+[id="10-lab-2"] .r10l2-pre{font:500 .78rem/1.55 var(--f-mono);font-variant-ligatures:none;background:var(--paper);border-radius:8px;padding:8px 10px;margin:0;overflow-x:auto;white-space:pre;min-height:3.2em;color:var(--ink)}
+[id="10-lab-2"] .r10l2-svg{width:100%;max-width:640px;display:block;height:auto;font-family:var(--f-display)}
+[id="10-lab-2"] .r10l2-svg text{fill:var(--muted);font-size:11px}
+[id="10-lab-2"] .r10l2-svg .r10l2-t{fill:var(--ink);font-weight:700}
+[id="10-lab-2"] .r10l2-svg .r10l2-m{font-family:var(--f-mono)}
+[id="10-lab-2"] .r10l2-svg .r10l2-js{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5}
+[id="10-lab-2"] .r10l2-svg .r10l2-wa{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1.5}
+[id="10-lab-2"] .r10l2-svg .r10l2-cp{fill:var(--paper);stroke:var(--warm);stroke-width:1.5;stroke-dasharray:4 3}
+[id="10-lab-2"] .r10l2-svg .r10l2-eje{stroke:var(--line);stroke-width:1}
+[id="10-lab-2"] .r10l2-datos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
+[id="10-lab-2"] .r10l2-dato{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;display:grid;gap:2px;min-width:0}
+[id="10-lab-2"] .r10l2-dato b{font:700 1.15rem var(--f-display);color:var(--accent);font-variant-numeric:tabular-nums}
+[id="10-lab-2"] .r10l2-dato span{font:500 .72rem var(--f-display);color:var(--muted)}
+[id="10-lab-2"] .r10l2-dato.r10l2-w b{color:var(--warm)}
+[id="10-lab-2"] .r10l2-dato.r10l2-bien b{color:var(--good)}
+[id="10-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<p class="hint">Mide tu navegador y tu máquina, en vivo: nadie puede decirte el resultado de antemano. El módulo es el mismo <code>.wasm</code> de 20.322 bytes del laboratorio anterior.</p>
+<div class="opciones">
+  <label>Qué función se compara
+    <select id="r10l2-que" aria-label="Función que se compara">
+      <option value="primos" selected>contar_primos(N): un cálculo numérico puro</option>
+      <option value="texto">analizar(texto): el analizador de registros</option>
+    </select></label>
+  <label>Tamaño: <output id="r10l2-tam-o">1.000.000</output>
+    <input type="range" id="r10l2-tam" min="1" max="5" step="1" value="3" aria-label="Tamaño del trabajo"></label>
+  <label>Corridas de cada una
+    <select id="r10l2-n" aria-label="Número de corridas">
+      <option value="1">1</option><option value="3" selected>3</option><option value="5">5</option>
+    </select></label>
+</div>
+<div class="btns">
+  <button type="button" id="r10l2-ir" class="primary">Medir</button>
+  <button type="button" id="r10l2-rein">Reiniciar</button>
+</div>
+<svg class="r10l2-svg" id="r10l2-svg" viewBox="0 0 640 170" role="img" aria-label="Dos barras con el tiempo mediano de JavaScript y de WebAssembly"></svg>
+<div class="r10l2-datos">
+  <div class="r10l2-dato"><b id="r10l2-d-js">—</b><span>JavaScript (mediana)</span></div>
+  <div class="r10l2-dato r10l2-w"><b id="r10l2-d-wa">—</b><span>WebAssembly (mediana)</span></div>
+  <div class="r10l2-dato r10l2-bien"><b id="r10l2-d-r">—</b><span>cuántas veces</span></div>
+</div>
+<span class="r10l2-rot" style="margin-top:12px">Cada corrida</span>
+<pre class="r10l2-pre" id="r10l2-lista" aria-label="Tiempos de cada corrida"></pre>
+<div class="readout texto" aria-live="polite"><span id="r10l2-out"></span></div></div><div class="prose"><p>Cada máquina da cifras distintas, pero el patrón se repite. En el equipo donde se escribió el capítulo (4 núcleos físicos y 8 hilos, con V8, el motor de JavaScript de Chrome, ejecutado desde Node, un programa que corre JavaScript fuera del navegador), contar los primos hasta 2.000.000 tardó <b>unos 300 ms</b> en JavaScript, <b>unos 210 ms</b> en Wasm y <b>unos 300 ms</b> en código nativo de Rust compilado en <i>release</i>: tres números del mismo orden. Un motor moderno de JavaScript compila el código caliente a código de máquina, así que en un cálculo numérico simple la ventaja de Wasm es moderada. Analizar los 180.096 registros fue otra historia: unos 200 ms en JavaScript frente a <b>unos 30 a 45 ms</b> en Wasm, más <b>unos 30 ms</b> de copiar los 12 MB a la memoria del módulo: en Node, unas 3 veces más rápido contando la copia. La diferencia viene de que Rust no crea objetos intermedios (las <code>&amp;str</code> son vistas del texto original, como vio el <a href="https://aaramirez.github.io/rust/05-prestamos-y-lifetimes.html" target="_blank" rel="noopener">capítulo 5</a>) y no hay recolector que limpiar. Y el costo de la copia es el precio de la frontera. En Chrome, en la misma máquina, el laboratorio dio resultados parecidos: Wasm unas 1,9 veces más rápido en los primos hasta 1.000.000 y unas 1,9 veces más rápido en el registro completo contando la copia (unas 4 veces sin contarla).</p><p>Con eso se entiende cuándo conviene:</p><ul><li><b>Cálculo pesado</b>: simulaciones, compresión, criptografía, análisis de datos grandes. Mucho trabajo por cada cruce de la frontera.</li><li><b>Imágenes, audio y video</b>: filtros y códecs. <a href="https://github.com/GoogleChromeLabs/squoosh" target="_blank" rel="noopener">Squoosh</a>, la aplicación de Google para comprimir imágenes en el navegador, usa códecs escritos en C, C++ y Rust compilados a Wasm.</li><li><b>Juegos y motores 3D</b>: motores que ya existen en C++ y que se llevan al navegador.</li><li><b>Código existente</b>: la mejor razón de todas. Los creadores de Figma publicaron en 2017 que pasar su motor, escrito en C++, de asm.js a WebAssembly dividió por tres el tiempo de carga; Adobe llevó Photoshop al navegador, con Emscripten (la herramienta que compila C y C++ a Wasm) y Wasm; y el proyecto SQLite publica una compilación oficial de su base de datos a Wasm.</li></ul><p>Y cuándo <b>no</b>: si el cuello de botella es la red, la base de datos o el DOM, Wasm no ayuda; si cada llamada hace poco y cruza la frontera miles de veces, el cruce se come la ganancia; y si el JavaScript ya alcanza, el módulo agrega una herramienta de construcción, un archivo más y un lenguaje más sin ganar nada. Mide primero.</p></div><figure class="fig fig-flujo" id="10-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 410" style="min-width:740px" role="img" aria-label="Cuándo conviene pasar una parte a WebAssembly, como un diagrama de decisión. Primera pregunta: ¿lo lento es un cálculo y no la red ni la página? Si no, JavaScript basta. Si sí, segunda pregunta: ¿cada llamada hace mucho trabajo y cruza pocas veces la frontera? Si no, agrupa el trabajo en lotes. Si sí, tercera pregunta: ¿ya tienes el código en Rust, C o C++, o lo quieres igual en el servidor y el navegador? Si no, mide primero porque JavaScript moderno ya es rápido. Si sí, lleva esa parte a WebAssembly. A la derecha, los casos donde ayuda: cálculo pesado, imágenes, juegos y código existente.">
+<defs>
+<marker id="f10d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f10d5-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f10d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">¿PASAR UNA PARTE A WASM? TRES PREGUNTAS</text>
+<rect x="20" y="50" width="360" height="56" rx="8" class="caja"/>
+<text x="200.0" y="74.0" class="t t-s t-b" text-anchor="middle">¿Lo lento es un cálculo (CPU),</text>
+<text x="200.0" y="90.0" class="t t-s t-b" text-anchor="middle">no la red ni la página (DOM)?</text>
+<path d="M380 78H430" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="405" y="70" class="t t-s k-warm" text-anchor="middle">no</text>
+<rect x="430" y="54" width="240" height="48" rx="8" class="c-red"/>
+<text x="550.0" y="74.5" class="t t-s" text-anchor="middle">JavaScript basta:</text>
+<text x="550.0" y="89.5" class="t t-s" text-anchor="middle">el cuello de botella está en otro lado</text>
+<path d="M200 106V150" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="210" y="131" class="t t-s k-enl" text-anchor="start">sí</text>
+<rect x="20" y="150" width="360" height="56" rx="8" class="caja"/>
+<text x="200.0" y="174.0" class="t t-s t-b" text-anchor="middle">¿Cada llamada hace mucho trabajo</text>
+<text x="200.0" y="190.0" class="t t-s t-b" text-anchor="middle">y cruza pocas veces la frontera?</text>
+<path d="M380 178H430" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="405" y="170" class="t t-s k-warm" text-anchor="middle">no</text>
+<rect x="430" y="154" width="240" height="48" rx="8" class="c-red"/>
+<text x="550.0" y="174.5" class="t t-s" text-anchor="middle">Agrupa: pasa un lote por</text>
+<text x="550.0" y="189.5" class="t t-s" text-anchor="middle">llamada, no un dato por llamada</text>
+<path d="M200 206V250" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="210" y="231" class="t t-s k-enl" text-anchor="start">sí</text>
+<rect x="20" y="250" width="360" height="56" rx="8" class="caja"/>
+<text x="200.0" y="274.0" class="t t-s t-b" text-anchor="middle">¿Ya tienes el código en Rust, C o C++</text>
+<text x="200.0" y="290.0" class="t t-s t-b" text-anchor="middle">o lo quieres igual en servidor y navegador?</text>
+<path d="M380 278H430" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="405" y="270" class="t t-s k-warm" text-anchor="middle">no</text>
+<rect x="430" y="254" width="240" height="48" rx="8" class="c-red"/>
+<text x="550.0" y="274.5" class="t t-s" text-anchor="middle">Mide primero: JavaScript</text>
+<text x="550.0" y="289.5" class="t t-s" text-anchor="middle">moderno ya es rápido</text>
+<path d="M200 306V350" class="ln" marker-end="url(#f10d5-a)"/>
+<text x="210" y="331" class="t t-s k-enl" text-anchor="start">sí</text>
+<rect x="20" y="350" width="360" height="44" rx="8" class="c-enl"/>
+<text x="200.0" y="368.0" class="t t-b t-s k-enl" text-anchor="middle">WebAssembly, solo para esa parte</text>
+<text x="200.0" y="384.0" class="t t-s" text-anchor="middle">el resto de la página sigue en JavaScript</text>
+<text x="790" y="62" class="t t-xs t-m" text-anchor="middle">DÓNDE SÍ AYUDA</text>
+<rect x="700" y="76" width="180" height="64" rx="8" class="c-fis"/>
+<text x="790" y="100" class="t t-b t-s k-fis" text-anchor="middle">Cálculo pesado</text>
+<text x="790" y="117" class="t t-s" text-anchor="middle">simulación, compresión,</text>
+<text x="790" y="131" class="t t-s" text-anchor="middle">criptografía</text>
+<rect x="700" y="154" width="180" height="64" rx="8" class="c-fis"/>
+<text x="790" y="178" class="t t-b t-s k-fis" text-anchor="middle">Imágenes y video</text>
+<text x="790" y="195" class="t t-s" text-anchor="middle">códecs y filtros</text>
+<text x="790" y="209" class="t t-s" text-anchor="middle">(Squoosh)</text>
+<rect x="700" y="232" width="180" height="64" rx="8" class="c-fis"/>
+<text x="790" y="256" class="t t-b t-s k-fis" text-anchor="middle">Juegos y 3D</text>
+<text x="790" y="273" class="t t-s" text-anchor="middle">motores que ya</text>
+<text x="790" y="287" class="t t-s" text-anchor="middle">existen en C++</text>
+<rect x="700" y="310" width="180" height="64" rx="8" class="c-fis"/>
+<text x="790" y="334" class="t t-b t-s k-fis" text-anchor="middle">Código existente</text>
+<text x="790" y="351" class="t t-s" text-anchor="middle">SQLite, Photoshop,</text>
+<text x="790" y="365" class="t t-s" text-anchor="middle">Figma</text>
+</svg></div><figcaption><b>¿Pasar una parte a Wasm? Tres preguntas.</b> Primero: ¿lo lento es un cálculo y no la red ni el DOM? Si no, JavaScript basta. Segundo: ¿cada llamada hace mucho trabajo y cruza pocas veces la frontera? Si no, agrupa el trabajo en lotes. Tercero: ¿ya tienes el código en Rust, C o C++, o lo quieres igual en el servidor y el navegador? Si no, mide primero. Si sí, lleva esa parte a Wasm. A la derecha, los lugares donde ayuda: cálculo pesado, imágenes y video, juegos y código existente.</figcaption></figure><div class="ml"><b>En la práctica</b><p>Casi ninguna aplicación grande está escrita «toda en Wasm». Lo habitual es lo que hace el analizador de Gonzalo: la interfaz, los clics y la red siguen en JavaScript, y se compila a Wasm el <b>núcleo</b> que hace el trabajo difícil, a menudo una biblioteca que ya existía. El editor de diseño Figma es un ejemplo público: su motor de dibujo es C++ compilado a Wasm, y la interfaz alrededor es web normal.</p></div></section>
+<section><h2>Wasm fuera del navegador: WASI y el modelo de componentes</h2><div class="prose"><p>Un módulo Wasm es un programa portátil y aislado; nada lo ata al navegador. <b>WASI</b> (<i>WebAssembly System Interface</i>, interfaz de sistema para WebAssembly) define cómo un módulo habla con el mundo fuera de la web: archivos, reloj, números al azar, red. El mismo principio de la ventanilla vale aquí: el módulo solo puede abrir lo que el anfitrión (un <b>entorno de ejecución</b> o <i>runtime</i>, como Wasmtime, Wasmer o WasmEdge) le conceda. Eso lo hace atractivo para <b>plugins</b> (extender un programa con código de terceros sin confiarle el equipo), funciones de borde (<i>edge functions</i>: programas pequeños que corren en servidores cercanos al usuario) y servicios pequeños.</p><p>Hay tres hitos publicados: WASI 0.1, 0.2 y 0.3; el 0.3 agrega <b>async</b> nativo. Para Rust, el destino se llama <code>wasm32-wasip1</code> (antes <code>wasm32-wasi</code>) para el 0.1, <code>wasm32-wasip2</code> para el 0.2, que produce un <b>componente</b> (<i>component</i>), y <code>wasm32-wasip3</code> para el 0.3, que en Rust 1.100.1 es un destino de nivel 2 (<i>Tier 2</i>: se compila y se distribuye con <code>rustup</code>, con menos pruebas que los de nivel 1). El <b>modelo de componentes</b> (<i>component model</i>) define módulos con interfaces tipadas, escritas en un lenguaje llamado <b>WIT</b> (<i>WebAssembly Interface Types</i>, «tipos de interfaz»), de modo que piezas hechas en lenguajes distintos se conecten sin pasar por HTTP (<i>Hypertext Transfer Protocol</i>, el protocolo de la web) ni por texto. Es el trabajo más activo del ecosistema, y por lo mismo cambia rápido: antes de usarlo, revisa la documentación actual.</p></div><figure class="fig fig-arquitectura" id="10-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:740px" role="img" aria-label="Wasm dentro y fuera del navegador. El mismo código Rust se compila a tres destinos. Con wasm32-unknown-unknown corre en el navegador, que ofrece la API de JavaScript y no da archivos ni red propios. Con wasm32-wasip1 corre en un entorno WASI como Wasmtime, que da archivos, reloj y red solo si el anfitrión lo permite. Con wasm32-wasip2 (WASI 0.2) o wasm32-wasip3 (WASI 0.3) produce un componente: piezas de distintos lenguajes que se conectan por interfaces descritas en WIT, sin pasar por HTTP.">
+<defs>
+<marker id="f10d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f10d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f10d6-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f10d6-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">UN MISMO RUST, TRES DESTINOS</text>
+<rect x="20" y="130" width="150" height="110" rx="8" class="c-fis"/>
+<text x="95.0" y="167.0" class="t t-b k-fis" text-anchor="middle">Rust</text>
+<text x="95.0" y="189.0" class="t t-s" text-anchor="middle">el mismo código</text>
+<text x="95.0" y="211.0" class="t t-s" text-anchor="middle">analizador</text>
+<path d="M170 185H200V80H420" class="ln" marker-end="url(#f10d6-a)"/>
+<text x="210" y="74" class="t t-s t-mono" text-anchor="start">wasm32-unknown-unknown</text>
+<rect x="420" y="50" width="460" height="60" rx="10" class="d-inet"/>
+<text x="436" y="72" class="t t-b t-s k-inet" text-anchor="start">Navegador (o Node.js)</text>
+<text x="436" y="88" class="t t-s" text-anchor="start">La API de JavaScript: el módulo recibe lo que JS le importa</text>
+<text x="436" y="102" class="t t-s" text-anchor="start">y no tiene archivos ni red propios. Este capítulo.</text>
+<path d="M170 185H200V190H420" class="ln" marker-end="url(#f10d6-a)"/>
+<text x="210" y="184" class="t t-s t-mono" text-anchor="start">wasm32-wasip1</text>
+<rect x="420" y="160" width="460" height="60" rx="10" class="c-enl"/>
+<text x="436" y="182" class="t t-b t-s k-enl" text-anchor="start">Entorno WASI: Wasmtime, Wasmer, WasmEdge…</text>
+<text x="436" y="198" class="t t-s" text-anchor="start">Archivos, reloj, números al azar y red, solo si el anfitrión</text>
+<text x="436" y="212" class="t t-s" text-anchor="start">se los concede. Servidores, funciones de borde, plugins.</text>
+<path d="M170 185H200V300H420" class="ln" marker-end="url(#f10d6-a)"/>
+<text x="210" y="288" class="t t-s t-mono" text-anchor="start">wasm32-wasip2 (0.2)</text>
+<text x="210" y="320" class="t t-s t-mono" text-anchor="start">wasm32-wasip3 (0.3)</text>
+<rect x="420" y="270" width="460" height="60" rx="10" class="c-tra"/>
+<text x="436" y="292" class="t t-b t-s k-tra" text-anchor="start">Componentes: WASI 0.2 (wasip2) y 0.3 (wasip3)</text>
+<text x="436" y="308" class="t t-s" text-anchor="start">Interfaces escritas en WIT: piezas hechas en distintos</text>
+<text x="436" y="322" class="t t-s" text-anchor="start">lenguajes se conectan sin pasar por HTTP.</text>
+<text x="450" y="362" class="t t-s t-m" text-anchor="middle">Los tres usan el mismo formato .wasm; cambia qué ofrece el anfitrión y cómo se llama desde fuera.</text>
+</svg></div><figcaption><b>Un mismo Rust, tres destinos.</b> El código se compila con <code>wasm32-unknown-unknown</code> para el navegador (la <b>API</b> de JavaScript, <i>Application Programming Interface</i>: sin archivos ni red propios), con <code>wasm32-wasip1</code> para un entorno WASI (archivos, reloj y red solo si el anfitrión los concede) o con <code>wasm32-wasip2</code> o <code>wasm32-wasip3</code> para un componente (WASI 0.2 y 0.3; interfaces WIT entre piezas de distintos lenguajes). Los tres usan el mismo formato <code>.wasm</code>.</figcaption></figure></section>
+<section><h2>Axum y los servidores en Rust</h2><div class="prose"><p>Rust también se usa del otro lado de la página, en el servidor. Axum, el <i>framework</i> (un armazón de código ya hecho sobre el que se construye una aplicación) más usado para escribir servicios web en Rust, y la comparación con los de otros lenguajes están en <a href="https://aaramirez.github.io/backend/08-frameworks.html" target="_blank" rel="noopener">Backend y APIs, capítulo 8</a>. La web como plataforma (JavaScript, el DOM, los módulos) tiene su propio curso: <a href="https://aaramirez.github.io/aplicaciones-web/temario.html" target="_blank" rel="noopener">Aplicaciones web</a>.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Llevar código compilado al navegador por las partes que lo necesitan, no por toda la aplicación.</b> Gonzalo quería que su equipo mirara el registro del incidente sin instalar Rust. Compiló el mismo <code>analizador</code>, sin cambiarle una línea, a un <code>.wasm</code> de 20.322 bytes con <code>cargo build --release --target wasm32-unknown-unknown</code>, y lo llamó desde una página: JavaScript reserva un bloque en la memoria del módulo, escribe allí el texto y pasa dos números, la dirección y el largo. La <b>frontera</b> solo deja pasar números, y cada cruce cuesta; por eso Wasm gana cuando hace mucho trabajo por llamada (el análisis de 180.096 líneas, en Chrome, unas dos veces más rápido que su gemelo en JavaScript contando la copia del texto y unas cuatro sin contarla) y casi no gana en un cálculo simple que un motor moderno ya compila bien. <code>wasm-bindgen</code> y <code>wasm-pack</code> escriben el pegamento por ti; WASI y los componentes llevan el mismo formato fuera del navegador. La regla práctica: mide, y pasa a Wasm solo el núcleo que lo necesita. Queda una pregunta que este capítulo dejó abierta: ¿cómo se encierra el <code>unsafe</code> de <code>reservar</code> y <code>analizar_texto</code> en una interfaz que nadie pueda usar mal? Es el tema del capítulo <a href="https://aaramirez.github.io/rust/11-unsafe-y-ffi.html" target="_blank" rel="noopener">11, <code>unsafe</code> y la interfaz con otros lenguajes (FFI, <i>foreign function interface</i>)</a>.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué tipos de datos pueden cruzar la frontera entre JavaScript y un módulo de Wasm?</summary><p>En el MVP y en este módulo, solo números: <code>i32</code>, <code>i64</code>, <code>f32</code> y <code>f64</code>. Un texto cruza como bytes escritos en la memoria lineal del módulo, más dos números: la dirección y el largo.</p></details><details><summary>¿Por qué <code>reservar</code> devuelve una dirección y JavaScript escribe allí en lugar de pasar el texto como argumento?</summary><p>Porque una función de Wasm no puede recibir una cadena: la memoria lineal es lo único que ambos lados comparten, así que el texto se deja en ella y se pasan los números que lo localizan.</p></details><details><summary>¿Por qué el código lee <code>memory.buffer</code> después de llamar a <code>reservar</code> y no antes?</summary><p>Porque <code>reservar</code> puede hacer crecer la memoria (<code>memory.grow</code>), y entonces el navegador invalida la vista anterior y entrega una nueva; una vista vieja apuntaría a un búfer inservible.</p></details><details><summary>¿Por qué el módulo de depuración pesa 2.017.350 bytes y el de <i>release</i>, 20.322?</summary><p>El de depuración conserva información de depuración y no optimiza ni elimina código sin usar; el de <i>release</i> usa <code>opt-level = "s"</code>, <code>lto</code>, <code>panic = "abort"</code> y <code>strip</code>, y es unas cien veces menor.</p></details><details><summary>¿Puede un módulo de Wasm cambiar el DOM por sí solo?</summary><p>No. Tiene que pedírselo a JavaScript con una función importada, o devolverle datos para que JavaScript los escriba. <code>wasm-bindgen</code> y <code>web-sys</code> generan esas importaciones, pero detrás sigue habiendo una llamada a JavaScript.</p></details><details><summary>Una función de Wasm se llama 100.000 veces para sumar dos números cada vez. ¿Conviene?</summary><p>Seguramente no: cada cruce de la frontera cuesta más que la suma. Conviene agrupar el trabajo y pasar un lote por llamada.</p></details><details><summary>¿Qué diferencia hay entre <code>wasm32-unknown-unknown</code> y <code>wasm32-wasip2</code>?</summary><p>El primero no asume nada del anfitrión (se usa con JavaScript y el navegador); el segundo produce un componente que habla con el mundo por interfaces WASI 0.2 y WIT, en un entorno como Wasmtime. Para WASI 0.3 existe <code>wasm32-wasip3</code>.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es <code>wasm-opt</code> y cuánto puede reducir un <code>.wasm</code> que ya compiló <code>cargo</code> con <code>opt-level = "s"</code>?<small>Pista: busca «Binaryen wasm-opt».</small></li><li>¿Cómo hace un navegador para compilar un módulo mientras todavía lo está descargando?<small>Pista: busca «WebAssembly.instantiateStreaming» y «streaming compilation».</small></li><li>¿Para qué sirve <code>SharedArrayBuffer</code> y por qué Wasm con hilos exige ciertas cabeceras en la página (el aislamiento de origen cruzado)?<small>Pista: busca «cross-origin isolation SharedArrayBuffer».</small></li><li>¿Cómo se escribe una interfaz en WIT, con qué tipos, y qué herramienta genera el código de Rust a partir de ella?<small>Pista: busca «WIT component model wit-bindgen».</small></li><li>¿Qué instrucciones vectoriales (<i>SIMD</i>, una instrucción sobre varios datos a la vez) ofrece WebAssembly y cuándo las usa el compilador sin que lo pidas?<small>Pista: busca «WebAssembly fixed-width SIMD».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://webassembly.org/" target="_blank" rel="noopener">WebAssembly.org <small>el sitio oficial: especificaciones, estado de las características y noticias, en inglés</small></a><a class="vid" href="https://webassembly.org/news/2025-09-17-wasm-3.0/" target="_blank" rel="noopener">Anuncio de WebAssembly 3.0 <small>qué trae la versión de septiembre de 2025, en inglés</small></a><a class="vid" href="https://developer.mozilla.org/en-US/docs/WebAssembly" target="_blank" rel="noopener">MDN: WebAssembly <small>guías para cargar y usar módulos desde JavaScript, en inglés</small></a><a class="vid" href="https://wasm-bindgen.github.io/wasm-bindgen/" target="_blank" rel="noopener">La guía de wasm-bindgen <small>el libro oficial de la herramienta, en inglés</small></a><a class="vid" href="https://blog.rust-lang.org/inside-rust/2025/07/21/sunsetting-the-rustwasm-github-org/" target="_blank" rel="noopener">Sunsetting the rustwasm GitHub org <small>el aviso de 2025 sobre el cierre de la organización y el destino de <code>wasm-bindgen</code> y <code>wasm-pack</code>, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-unknown.html" target="_blank" rel="noopener">El destino wasm32-unknown-unknown <small>qué funciona y qué no de la biblioteca estándar, en inglés</small></a><a class="vid" href="https://wasi.dev/" target="_blank" rel="noopener">WASI.dev <small>la interfaz de sistema de WebAssembly y sus versiones, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="10-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const WASM_B64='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gAJJDQAgASAAELaAgIAADAcLAkACQEEAKALQjsCAACIHQQEgAEEDdnQiBXENAEEAIAcgBXI2AtCOwIAAIABB+AFxQciMwIAAaiIAIQcMAQsgAEH4AXEiAEHIjMCAAGohByAAQdCMwIAAaigCACEACyAHIAE2AgggACABNgIMIAEgBzYCDCABIAA2AggMBgsgACAGIAhqNgIEQQBBACgC5I7AgAAiAEEPakF4cSIBQXhqIgc2AuSOwIAAQQAgACABa0EAKALcjsCAACAIaiIBakEIaiIFNgLcjsCAACAHIAVBAXI2AgQgACABakEoNgIEQQBBgICAATYC8I7AgAAMBQtBACAANgLkjsCAAEEAQQAoAtyOwIAAIAFqIgE2AtyOwIAAIAAgAUEBcjYCBAwCC0EAIAA2AuCOwIAAQQBBACgC2I7AgAAgAWoiATYC2I7AgAAgACABQQFyNgIEIAAgAWogATYCAAwBC0EAIAU2AvSOwIAADAELIAVBCGoPC0EAIAg2AryMwIAAQQAgBTYCuIzAgABBAEHIjMCAADYC1IzAgABBAEHQjMCAADYC3IzAgABBAEHIjMCAADYC0IzAgABBAEHYjMCAADYC5IzAgABBAEHQjMCAADYC2IzAgABBAEHgjMCAADYC7IzAgABBAEHYjMCAADYC4IzAgABBAEHojMCAADYC9IzAgABBAEHgjMCAADYC6IzAgABBAEHwjMCAADYC/IzAgABBAEHojMCAADYC8IzAgABBAEH4jMCAADYChI3AgABBAEHwjMCAADYC+IzAgABBAEGAjcCAADYCjI3AgABBAEH4jMCAADYCgI3AgABBAEEAKAKAj8CAACIAQX8gABs2AviOwIAAQQBBADYCxIzAgABBAEGIjcCAADYClI3AgABBAEGAjcCAADYCiI3AgABBAEGIjcCAADYCkI3AgABBAEGQjcCAADYCnI3AgABBAEGQjcCAADYCmI3AgABBAEGYjcCAADYCpI3AgABBAEGYjcCAADYCoI3AgABBAEGgjcCAADYCrI3AgABBAEGgjcCAADYCqI3AgABBAEGojcCAADYCtI3AgABBAEGojcCAADYCsI3AgABBAEGwjcCAADYCvI3AgABBAEGwjcCAADYCuI3AgABBAEG4jcCAADYCxI3AgABBAEHAjcCAADYCzI3AgABBAEG4jcCAADYCwI3AgABBAEHAjcCAADYCyI3AgABBAEHIjcCAADYC1I3AgABBAEHQjcCAADYC3I3AgABBAEHIjcCAADYC0I3AgABBAEHQjcCAADYC2I3AgABBAEHYjcCAADYC5I3AgABBAEHYjcCAADYC4I3AgABBAEHgjcCAADYC7I3AgABBAEHgjcCAADYC6I3AgABBAEHojcCAADYC9I3AgABBAEHojcCAADYC8I3AgABBAEHwjcCAADYC/I3AgABBAEHwjcCAADYC+I3AgABBAEH4jcCAADYChI7AgABBAEH4jcCAADYCgI7AgABBAEGAjsCAADYCjI7AgABBAEGAjsCAADYCiI7AgABBAEGIjsCAADYClI7AgABBAEGIjsCAADYCkI7AgABBAEGQjsCAADYCnI7AgABBAEGYjsCAADYCpI7AgABBAEGQjsCAADYCmI7AgABBAEGgjsCAADYCrI7AgABBAEGYjsCAADYCoI7AgABBAEGojsCAADYCtI7AgABBAEGgjsCAADYCqI7AgABBAEGwjsCAADYCvI7AgABBAEGojsCAADYCsI7AgABBAEG4jsCAADYCxI7AgABBAEGwjsCAADYCuI7AgABBAEHAjsCAADYCzI7AgABBAEG4jsCAADYCwI7AgABBACAFQQ9qQXhxIgBBeGoiATYC5I7AgABBAEHAjsCAADYCyI7AgABBACAFIABrIAhBWGoiAGpBCGoiBzYC3I7AgAAgASAHQQFyNgIEIAUgAGpBKDYCBEEAQYCAgAE2AvCOwIAAC0EAIQFBACgC3I7AgAAiACACTQ0AQQAgACACayIBNgLcjsCAAEEAQQAoAuSOwIAAIgAgAmoiBzYC5I7AgAAgByABQQFyNgIEIAAgAkEDcjYCBCAAQQhqDwsgAQscAAJAIABFDQAgACABEJOAgIAAAAsQlICAgAAAC3UAAkAgAUEBRw0AIABBfzYCACAAIAI2AgQPC0EAIQECQAJAIARBAEgNACAEEIOAgIAAIgENAUEBIQELIAEgBBCEgICAAAALAkAgBEUNACABIAMgBPwKAAALIAAgBDYCDCAAIAE2AgggACAENgIEIABBBDYCAAuOAgIDfwF+QQAhAwJAAkAgAUUNACACIQMCQAJAAkAgAg4CBAABC0EAIQMgAS0AACIEQVVqDgMDAQMBCyABLQAAIQQLIAEgBEH/AXFBK0YiBWohAQJAAkACQCACIAVrIgJBCUkNAEEAIQUDQCACRQ0CQQAhAyAFrUIKfiIGQiCIpw0EIAEtAABBUGoiBEEJSw0EIAFBAWohASACQX9qIQIgBCAGp2oiBSAETw0ADAULCyACDQFBACEFC0EBIQMMAgtBACEFA0ACQCABLQAAQVBqIgRBCU0NAEEAIQMMAwtBASEDIAFBAWohASAEIAVBCmxqIQUgAkF/aiICDQAMAgsLCyAAIAU2AgQgACADNgIAC2wBAn8CQAJAIABBfGooAgAiA0F4cSIEQQRBCCADQQNxIgMbIAFqSQ0AAkAgA0UNACAEIAFBJ2pLDQILIAAQjoCAgAAPC0HcicCAAEGMisCAABCPgICAAAALQZyKwIAAQcyKwIAAEI+AgIAAAAs4AQF/I4CAgIAAQRBrIgEkgICAgAAgAUGSg8CAADYCDCABIAA2AgggAUEIaiABQQxqEJeAgIAAAAvsAgICfwF8I4CAgIAAQRBrIgEkgICAgABBAC0AiI/AgAAhAkEAQQE6AIiPwIAAIAEgAjoADwJAIAJBAUYNAEQAAAAAAAAAACEDAkBBACkDkI/AgABCAVINAAJAAkACQAJAAkACQAJAAkACQAJAAkACQCAADgwAAQIDBAUGBwgJCgsMC0EAKAKgj8CAALghAwwLC0EAKAKkj8CAALghAwwKC0EAKAKoj8CAALghAwwJC0EAKAKsj8CAALghAwwIC0EAKAKwj8CAALghAwwHC0EAKAK0j8CAALghAwwGC0EAKAK4j8CAALghAwwFC0EAKAK8j8CAALghAwwEC0EAKALAj8CAALghAwwDC0EAKALEj8CAALghAwwCC0EAKAKkj8CAACICRQ0BQQApA5iPwIAAuiACuKMhAwwBC0EAKALIj8CAALghAwtBAEEAOgCIj8CAACABQRBqJICAgIAAIAMPCyABQQ9qEIiAgIAAAAuNAQEEf0EAIQECQCAAQQJJDQBBACEBQQIhAgNAAkACQCACIgNBAXFFDQBBAyECAkACQANAIAIgAyACbiIESw0BIAMgBCACbGtFDQQgAkECaiICRQ0CDAALCyABQQFqIQEMAgtBlIPAgAAQi4CAgAAACyABIANBAkZqIQELIANBAWohAiADIABHDQALCyABCxMAQbqGwIAAQTMgABCWgICAAAALFgACQCABRQ0AIAAgAUEBEIeAgIAACwtbAQF/QQAhAQJAAkAgAEEASA0AAkAgAA0AQQEPCyAAEIOAgIAAIgENAUEBIQELIAEgABCEgICAAAALAkAgAUF8ai0AAEEDcUUNACAARQ0AIAFBACAA/AsACyABC54HAQV/IABBeGoiASAAQXxqKAIAIgJBeHEiAGohAwJAAkAgAkEBcQ0AIAJBAnFFDQEgASgCACICIABqIQACQCABIAJrIgFBACgC4I7AgABHDQAgAygCBEEDcUEDRw0BQQAgADYC2I7AgAAgAyADKAIEQX5xNgIEIAEgAEEBcjYCBCADIAA2AgAPCyABIAIQkYCAgAALAkACQAJAAkACQAJAAkACQCADKAIEIgJBAnENACADQQAoAuSOwIAARg0CIANBACgC4I7AgABGDQUgAyACQXhxIgIQkYCAgAAgASACIABqIgBBAXI2AgQgASAAaiAANgIAIAFBACgC4I7AgABHDQFBACAANgLYjsCAAA8LIAMgAkF+cTYCBCABIABBAXI2AgQgASAAaiAANgIACyAAQYACSQ0BIAEgABC2gICAAEEAIQFBAEEAKAL4jsCAAEF/aiIANgL4jsCAACAARQ0CDAYLQQAgATYC5I7AgABBAEEAKALcjsCAACAAaiIANgLcjsCAACABIABBAXI2AgQCQCABQQAoAuCOwIAARw0AQQBBADYC2I7AgABBAEEANgLgjsCAAAsgAEEAKALwjsCAACIETQ0FQVBBACgC/I7AgAAiAWtBd3FBA0YNBUEAKALkjsCAACIARQ0FQQAhAkEAKALcjsCAACIFQSlJDQQgAUUNA0G4jMCAACEBA0ACQCABKAIAIgMgAEsNACAAIAMgASgCBGpJDQYLIAEoAgghAQwACwsCQAJAQQAoAtCOwIAAIgNBASAAQQN2dCICcQ0AQQAgAyACcjYC0I7AgAAgAEH4AXFByIzAgABqIgAhAwwBCyAAQfgBcSIAQciMwIAAaiEDIABB0IzAgABqKAIAIQALIAMgATYCCCAAIAE2AgwgASADNgIMIAEgADYCCA8LAkBBACgCwIzAgAAiAEUNAEEAIQEDQCABQQFqIQEgACgCCCIADQALC0EAIAFBACgCgI/AgAAiACABIABLG0F/IAAbNgL4jsCAAA8LQQAgATYC4I7AgABBAEEAKALYjsCAACAAaiIANgLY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fyOAgICAAEEQayIBJICAgIAAAkAgACgCACICKAIEIgNBAXFFDQAgAigCACECIAEgA0EBdjYCBCABIAI2AgAgAUGEicCAACAAKAIIIgAtAAggAC0ACRCfgICAAAALIAFBfzYCACABIAA2AgwgAUGgicCAACAAKAIIIgAtAAggAC0ACRCfgICAAAALgAEBA38CQAJAAkAgACgCACIBQQFIDQAgACgCBCICQXxqKAIAIgBBeHEiA0EEQQggAEEDcSIAGyABakkNAQJAIABFDQAgAyABQSdqSw0DCyACEI6AgIAACw8LQdyJwIAAQYyKwIAAEI+AgIAAAAtBnIrAgABBzIrAgAAQj4CAgAAAC1QAAkAgACgCAEF/Rg0AIAEoAgAgACgCBCAAKAIIIAEoAgQoAgwRgYCAgACAgICAAA8LIAEoAgAgASgCBCAAKAIMKAIAIgAoAgAgACgCBBCcgICAAAv9AQICfwF+I4CAgIAAQSBrIgIkgICAgAACQCABKAIAQX9HDQAgASgCDCEDIAJBADYCGCACQoCAgIAQNwIQIAJBEGpB7IjAgAAgAygCACIDKAIAIAMoAgQQnICAgAAaIAIgAigCGCIDNgIIIAIgAikCECIENwMAIAEgAzYCCCABIAQ3AgALIAEoAgghAyABQQA2AgggASkCACEEIAFCgICAgBA3AgAgAiADNgIYIAIgBDcDEAJAQQwQg4CAgAAiAQ0AQQRBDBCTgICAAAALIAEgAigCGDYCCCABIAIpAxA3AgAgAEGoi8CAADYCBCAAIAE2AgAgAkEgaiSAgICAAAuhAQICfwF+I4CAgIAAQSBrIgIkgICAgAACQCABKAIAQX9HDQAgASgCDCEDIAJBADYCHCACQoCAgIAQNwIUIAJBFGpB7IjAgAAgAygCACIDKAIAIAMoAgQQnICAgAAaIAIgAigCHCIDNgIQIAIgAikCFCIENwMIIAEgAzYCCCABIAQ3AgALIABBqIvAgAA2AgQgACABNgIAIAJBIGokgICAgAALnwEBAX8jgICAgABBEGsiAySAgICAAAJAIAIgAWoiASACTw0AQQBBABCEgICAAAALIANBBGogACgCACICIAAoAgQgAkEBdCICIAEgAiABSxsiAkEIIAJBCEsbIgIQrICAgAACQCADKAIEQQFHDQAgAygCCCADKAIMEISAgIAAAAsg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bG9ja3OYABAAXQAAABgAAAAsAAAAAAAAAAgAAAAEAAAAEgAAAAUAAAAMAAAABAAAABMAAAAAQbiLwAALzAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQD/DwAA';
+  const MUESTRA="2026-11-27T19:39:58-05:00 INFO pedidos GET /api/v1/pedidos 200 41ms\n2026-11-27T19:39:59-05:00 INFO pedidos POST /api/v1/pedidos 201 87ms\n2026-11-27T19:40:00-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 23ms\n2026-11-27T19:40:01-05:00 WARN pedidos réplica 9 sin conexión a la base de datos\n2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms\n2026-11-27T19:40:03-05:00 WARN pedidos GET /api/v1/pedidos/59530 403 12ms\n2026-11-27T19:40:04-05:00 WARN pedidos réplica 10 sin conexión a la base de datos\n2026-11-27T19:40:05-05:00 ERROR pedidos GET /api/v1/pedidos 503 2001ms\n2026-11-27T19:40:06-05:00 INFO pedidos POST /api/v1/pedidos 201 95ms\n2026-11-27T19:40:07-05:00 INFO pedidos GET /api/v1/pedidos 200 38ms\n2026-11-27T19:40:08-05:00 INFO pedidos GET /salud/lista 200 3ms\n2026-11-27T19:40:09-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 19ms\n";
+  const DANADO="2026-11-27T19:39:58-05:00 INFO pedidos GET /api/v1/pedidos 200 41ms\n2026-11-27T19:39:59-05:00 INFO pedidos POST /api/v1/pedidos 201 87ms\n2026-11-27T19:40:00-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 23ms\n2026-11-27T19:40:01-05:00 WARN pedidos réplica 9 sin conexión a la base de datos\n2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 5O3 2003ms\n\n2026-11-27T19:40:04-05:00 WARN pedidos réplica 10 sin conexión a la base de datos\n2026-11-27T19:40:05-05:00 FATAL pedidos GET /api/v1/pedidos 503 2001ms\n2026-11-27T19:40:06-05:00 INFO\n2026-11-27T19:40:07-05:00 INFO pedidos GET /api/v1/pedidos 200 38ms\n";
+  // Lo que imprime `cargo run --example analizar` con Rust 1.100.1 (campos 0 a 11 del módulo)
+  const ESPERADO={
+    muestra:[12,10,2,0,7,3,2,7,1,2,'432.2',2003],
+    danado:[10,4,2,4,4,2,0,4,0,0,'47.2',87],
+    noche:[180096,180000,96,0,165657,339,14100,165655,245,14100,'219.2',2010]
+  };
+  const ns='http://www.w3.org/2000/svg';
+  const num=(x,d)=>{d=d||0;const s=Math.abs(x).toFixed(d);const p=s.split('.');p[0]=p[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.');return (x<0?'-':'')+p.join(',');};
+  // Rust redondea {:.1} al par más cercano en los empates exactos (47.25 -> 47.2); toFixed los sube
+  const uno=x=>{const y=x*10,f=Math.floor(y);const r=(y-f===0.5)?(f%2===0?f:f+1):Math.round(y);return (r/10).toFixed(1);};
+  const msg=t=>{$('#r10l1-out').textContent=t;};
+  let wasm=null,noche=null,mio=null,cargado=false;
+  const bytesWasm=Uint8Array.from(atob(WASM_B64),c=>c.charCodeAt(0));
+
+  function generarNoche(){ // el mismo generador de examples/generar.rs: congruencial lineal con semilla 2026
+    const M=(1n<<64n)-1n;let s=2026n;
+    const sig=()=>{s=(s*6364136223846793005n+1442695040888963407n)&M;return Number(s>>33n);};
+    const entre=(a,b)=>a+sig()%(b-a+1);
+    const dos=n=>(n<10?'0':'')+n;
+    const L=[];let indice=0;const ini=2400,fin=5220;
+    for(let seg=0;seg<7200;seg++){
+      const hora='2026-11-27T'+dos(19+Math.floor(seg/3600))+':'+dos(Math.floor(seg/60)%60)+':'+dos(seg%60)+'-05:00';
+      if(seg%60===0){
+        if(seg===38*60)L.push(hora+' INFO pedidos escalado automático: de 7 a 10 réplicas');
+        if(seg===82*60)L.push(hora+' INFO pedidos escalado automático: máximo 7 réplicas; réplicas 9 y 10 eliminadas');
+        if(seg>=ini&&seg<fin){L.push(hora+' WARN pedidos réplica 9 sin conexión a la base de datos');L.push(hora+' WARN pedidos réplica 10 sin conexión a la base de datos');}
+      }
+      const enFalla=seg>=ini&&seg<fin;
+      for(let k=0;k<25;k++){
+        const replica=enFalla?indice%10+1:indice%7+1;
+        const tipo=entre(1,100);
+        let metodo='GET',ruta;
+        if(tipo<=70)ruta='/api/v1/pedidos';
+        else if(tipo<=85)ruta='/api/v1/pedidos/'+entre(59501,59540);
+        else if(tipo<=95){metodo='POST';ruta='/api/v1/pedidos';}
+        else ruta='/salud/lista';
+        let nivel,estado,ms;
+        if(enFalla&&replica>=9){nivel='ERROR';estado=503;ms=entre(2000,2010);}
+        else if(tipo>70&&tipo<=85&&entre(1,100)===1){nivel='WARN';estado=404;ms=entre(5,20);}
+        else if(metodo==='POST'){nivel='INFO';estado=201;ms=entre(60,140);}
+        else if(ruta==='/salud/lista'){nivel='INFO';estado=200;ms=entre(1,5);}
+        else{nivel='INFO';estado=200;ms=entre(15,120);}
+        L.push(hora+' '+nivel+' pedidos '+metodo+' '+ruta+' '+estado+' '+ms+'ms');
+        indice++;
+      }
+    }
+    return L.join('\n')+'\n';
+  }
+
+  async function instanciar(){
+    const r=await WebAssembly.instantiate(bytesWasm,{});
+    wasm=r.instance.exports;
+    cargado=true;
+  }
+
+  function textoActual(){
+    const f=$('#r10l1-fuente').value;
+    if(f==='muestra')return {t:MUESTRA,gen:0,nombre:'muestra.log'};
+    if(f==='danado')return {t:DANADO,gen:0,nombre:'danado.log'};
+    if(f==='noche'){
+      let gen=0;
+      if(!noche){const t0=performance.now();noche=generarNoche();gen=performance.now()-t0;}
+      return {t:noche,gen:gen,nombre:'pedidos-2026-11-27.log'};
+    }
+    return mio?{t:mio.t,gen:0,nombre:mio.nombre}:null;
+  }
+
+  function previa(t){
+    const l=t.split('\n');if(l.length&&l[l.length-1]==='')l.pop();
+    const lim=6;
+    const corta=x=>x.length>74?x.slice(0,73)+'…':x;
+    let s=l.slice(0,lim).map(corta).join('\n');
+    if(l.length>lim)s+='\n… y '+num(l.length-lim)+' líneas más';
+    return s;
+  }
+
+  function dibujar(info){
+    const svg=$('#r10l1-svg');
+    const el=(n,a,t)=>{const e=document.createElementNS(ns,n);for(const k in a)e.setAttribute(k,a[k]);if(t!=null)e.textContent=t;return e;};
+    svg.textContent='';
+    const total=wasm.memory.buffer.byteLength;
+    const x0=20,ancho=600;
+    svg.appendChild(el('text',{x:x0,y:16,'class':'r10l1-t'},'Memoria lineal del módulo: '+num(total)+' bytes ('+num(total/65536)+' páginas de 64 KiB)'));
+    svg.appendChild(el('rect',{x:x0,y:30,width:ancho,height:34,rx:5,'class':'r10l1-fondo'}));
+    svg.appendChild(el('rect',{x:x0,y:30,width:ancho,height:34,rx:5,'class':'r10l1-mod'}));
+    if(info){
+      const xa=x0+info.dir/total*ancho,wa=Math.max(3,info.n/total*ancho);
+      svg.appendChild(el('rect',{x:xa,y:30,width:wa,height:34,rx:3,'class':'r10l1-txt'}));
+      svg.appendChild(el('line',{x1:xa,y1:64,x2:xa,y2:84,stroke:'var(--warm)','stroke-width':1.5}));
+      const ancla=xa>ancho*0.6?'end':'start';
+      svg.appendChild(el('text',{x:xa+(ancla==='end'?4:-4)+(ancla==='end'?0:0),y:98,'text-anchor':ancla,'class':'r10l1-t r10l1-m'},'dirección '+num(info.dir)));
+      svg.appendChild(el('text',{x:xa+(ancla==='end'?4:-4),y:112,'text-anchor':ancla},'el texto: '+num(info.n)+' bytes (escritos por JavaScript)'));
+      svg.appendChild(el('text',{x:xa+(ancla==='end'?4:-4),y:126,'text-anchor':ancla},'después, el módulo lo devolvió con liberar()'));
+    }
+    svg.appendChild(el('text',{x:x0,y:78,'class':'r10l1-m'},'0'));
+    svg.appendChild(el('text',{x:x0+ancho,y:78,'text-anchor':'end','class':'r10l1-m'},num(total)));
+    svg.appendChild(el('text',{x:x0+8,y:51,fill:'var(--ink)',style:'fill:var(--ink)'},'pila, datos y montículo del módulo'));
+  }
+
+  function formatoSalida(){
+    const c=i=>wasm.campo(i);
+    return 'líneas        '+c(0)+'\n'+
+      'peticiones    '+c(1)+'\n'+
+      'mensajes      '+c(2)+'\n'+
+      'ilegibles     '+c(3)+'\n'+
+      'INFO/WARN/ERROR  '+c(4)+' / '+c(5)+' / '+c(6)+'\n'+
+      '2xx/4xx/5xx      '+c(7)+' / '+c(8)+' / '+c(9)+'\n'+
+      'promedio      '+uno(c(10))+' ms\n'+
+      'más lenta     '+c(11)+' ms';
+  }
+
+  async function analizar(){
+    if(!cargado)await instanciar();
+    const fuente=$('#r10l1-fuente').value;
+    const origen=textoActual();
+    if(!origen){msg('Elige primero un archivo de texto con el botón de arriba o suéltalo en el recuadro.');return;}
+    const t0=performance.now();
+    const bytes=new TextEncoder().encode(origen.t);       // 1. JavaScript convierte el texto en bytes UTF-8
+    const dir=wasm.reservar(bytes.length);                  // 2. el módulo reserva un bloque en SU memoria
+    new Uint8Array(wasm.memory.buffer,dir,bytes.length).set(bytes); // 3. se copian los bytes (memory.buffer se lee DESPUÉS de reservar)
+    const t1=performance.now();
+    const ok=wasm.analizar_texto(dir,bytes.length);         // 4. Rust analiza: solo recibe dirección y largo
+    const t2=performance.now();
+    const info={dir:dir,n:bytes.length};
+    dibujar(info);                                          // el dibujo se hace con el bloque todavía reservado
+    wasm.liberar(dir,bytes.length);                         // 5. el bloque se devuelve
+    $('#r10l1-entra').textContent=previa(origen.t);
+    if(!ok){$('#r10l1-sale').textContent='El archivo no es texto UTF-8: el módulo lo rechazó.';msg('El módulo devolvió 0: el archivo no es UTF-8 válido.');return;}
+    $('#r10l1-sale').textContent=formatoSalida();
+    const esp=ESPERADO[fuente];
+    const v=$('#r10l1-ver');
+    if(esp){
+      let igual=true;
+      for(let i=0;i<12;i++){const got=i===10?uno(wasm.campo(i)):wasm.campo(i);if(String(got)!==String(esp[i]))igual=false;}
+      v.textContent=igual?'✓ igual a la salida de cargo run --example analizar con Rust 1.100.1':'✗ no coincide con la salida de cargo run (revisa el módulo)';
+      v.style.color=igual?'var(--good)':'var(--warm)';
+    }else{v.textContent='';}
+    $('#r10l1-d-wasm').textContent=num(bytesWasm.length)+' bytes';
+    $('#r10l1-d-texto').textContent=num(bytes.length)+' bytes';
+    const mem=wasm.memory.buffer.byteLength;
+    $('#r10l1-d-mem').textContent=num(mem/65536)+' páginas ('+num(mem/1048576,1)+' MiB)';
+    $('#r10l1-d-t').textContent=num(t1-t0,1)+' + '+num(t2-t1,1)+' ms';
+    const nl=wasm.campo(0),ilg=wasm.campo(3);
+    let t='Analizó '+num(nl)+' líneas ('+num(bytes.length)+' bytes) en '+num(t1-t0+t2-t1,1)+' ms: '+num(t1-t0,1)+' ms en pasar el texto a la memoria del módulo y '+num(t2-t1,1)+' ms en analizarlo.';
+    if(ilg>0)t+=' Hay '+num(ilg)+' líneas ilegibles: el módulo las cuenta sin fallar.';
+    if(origen.gen)t+=' Generar la noche en JavaScript tomó '+num(origen.gen,0)+' ms y no se cuenta.';
+    t+=' Los tiempos dependen de tu máquina. La memoria del módulo ahora es de '+num(mem/1048576,1)+' MiB y no se encoge aunque se libere el bloque: pulsa «Reiniciar el módulo» para volver a empezar.';
+    msg(t);
+  }
+
+  async function reiniciar(){
+    cargado=false;wasm=null;
+    await instanciar();
+    $('#r10l1-d-wasm').textContent=num(bytesWasm.length)+' bytes';
+    $('#r10l1-d-texto').textContent='—';
+    $('#r10l1-d-t').textContent='—';
+    $('#r10l1-d-mem').textContent=num(wasm.memory.buffer.byteLength/65536)+' páginas ('+num(wasm.memory.buffer.byteLength/1048576,1)+' MiB)';
+    $('#r10l1-sale').textContent='Pulsa «Analizar con el .wasm».';
+    $('#r10l1-ver').textContent='';
+    dibujar(null);
+    const o=textoActual();$('#r10l1-entra').textContent=o?previa(o.t):'';
+    msg('Módulo nuevo: memoria de '+num(wasm.memory.buffer.byteLength/65536)+' páginas, la que trae al instanciarse. Elige un registro y pulsa «Analizar con el .wasm».');
+  }
+
+  async function leerArchivo(f){
+    if(!f)return;
+    try{
+      mio={t:await f.text(),nombre:f.name};
+      $('#r10l1-fuente').value='mio';
+      await analizar();
+    }catch(e){msg('No se pudo leer el archivo: '+e.message);}
+  }
+
+  $('#r10l1-ir').addEventListener('click',()=>{analizar().catch(e=>msg('Error: '+e.message));});
+  $('#r10l1-rein').addEventListener('click',()=>{reiniciar().catch(e=>msg('Error: '+e.message));});
+  $('#r10l1-fuente').addEventListener('change',()=>{const o=textoActual();$('#r10l1-entra').textContent=o?previa(o.t):'';analizar().catch(e=>msg('Error: '+e.message));});
+  $('#r10l1-elegir').addEventListener('click',()=>{
+    const i=document.createElement('input');i.type='file';i.accept='.log,.txt,text/plain';
+    i.addEventListener('change',()=>leerArchivo(i.files[0]));
+    i.click();
+  });
+  const caja=$('#r10l1-soltar');
+  caja.addEventListener('dragover',e=>{e.preventDefault();caja.classList.add('r10l1-encima');});
+  caja.addEventListener('dragleave',()=>caja.classList.remove('r10l1-encima'));
+  caja.addEventListener('drop',e=>{e.preventDefault();caja.classList.remove('r10l1-encima');leerArchivo(e.dataTransfer.files[0]);});
+
+  reiniciar().then(()=>analizar()).catch(e=>msg('No se pudo cargar el módulo: '+e.message));
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="10-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const WASM_B64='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gAJJDQAgASAAELaAgIAADAcLAkACQEEAKALQjsCAACIHQQEgAEEDdnQiBXENAEEAIAcgBXI2AtCOwIAAIABB+AFxQciMwIAAaiIAIQcMAQsgAEH4AXEiAEHIjMCAAGohByAAQdCMwIAAaigCACEACyAHIAE2AgggACABNgIMIAEgBzYCDCABIAA2AggMBgsgACAGIAhqNgIEQQBBACgC5I7AgAAiAEEPakF4cSIBQXhqIgc2AuSOwIAAQQAgACABa0EAKALcjsCAACAIaiIBakEIaiIFNgLcjsCAACAHIAVBAXI2AgQgACABakEoNgIEQQBBgICAATYC8I7AgAAMBQtBACAANgLkjsCAAEEAQQAoAtyOwIAAIAFqIgE2AtyOwIAAIAAgAUEBcjYCBAwCC0EAIAA2AuCOwIAAQQBBACgC2I7AgAAgAWoiATYC2I7AgAAgACABQQFyNgIEIAAgAWogATYCAAwBC0EAIAU2AvSOwIAADAELIAVBCGoPC0EAIAg2AryMwIAAQQAgBTYCuIzAgABBAEHIjMCAADYC1IzAgABBAEHQjMCAADYC3IzAgABBAEHIjMCAADYC0IzAgABBAEHYjMCAADYC5IzAgABBAEHQjMCAADYC2IzAgABBAEHgjMCAADYC7IzAgABBAEHYjMCAADYC4IzAgABBAEHojMCAADYC9IzAgABBAEHgjMCAADYC6IzAgABBAEHwjMCAADYC/IzAgABBAEHojMCAADYC8IzAgABBAEH4jMCAADYChI3AgABBAEHwjMCAADYC+IzAgABBAEGAjcCAADYCjI3AgABBAEH4jMCAADYCgI3AgABBAEEAKAKAj8CAACIAQX8gABs2AviOwIAAQQBBADYCxIzAgABBAEGIjcCAADYClI3AgABBAEGAjcCAADYCiI3AgABBAEGIjcCAADYCkI3AgABBAEGQjcCAADYCnI3AgABBAEGQjcCAADYCmI3AgABBAEGYjcCAADYCpI3AgABBAEGYjcCAADYCoI3AgABBAEGgjcCAADYCrI3AgABBAEGgjcCAADYCqI3AgABBAEGojcCAADYCtI3AgABBAEGojcCAADYCsI3AgABBAEGwjcCAADYCvI3AgABBAEGwjcCAADYCuI3AgABBAEG4jcCAADYCxI3AgABBAEHAjcCAADYCzI3AgABBAEG4jcCAADYCwI3AgABBAEHAjcCAADYCyI3AgABBAEHIjcCAADYC1I3AgABBAEHQjcCAADYC3I3AgABBAEHIjcCAADYC0I3AgABBAEHQjcCAADYC2I3AgABBAEHYjcCAADYC5I3AgABBAEHYjcCAADYC4I3AgABBAEHgjcCAADYC7I3AgABBAEHgjcCAADYC6I3AgABBAEHojcCAADYC9I3AgABBAEHojcCAADYC8I3AgABBAEHwjcCAADYC/I3AgABBAEHwjcCAADYC+I3AgABBAEH4jcCAADYChI7AgABBAEH4jcCAADYCgI7AgABBAEGAjsCAADYCjI7AgABBAEGAjsCAADYCiI7AgABBAEGIjsCAADYClI7AgABBAEGIjsCAADYCkI7AgABBAEGQjsCAADYCnI7AgABBAEGYjsCAADYCpI7AgABBAEGQjsCAADYCmI7AgABBAEGgjsCAADYCrI7AgABBAEGYjsCAADYCoI7AgABBAEGojsCAADYCtI7AgABBAEGgjsCAADYCqI7AgABBAEGwjsCAADYCvI7AgABBAEGojsCAADYCsI7AgABBAEG4jsCAADYCxI7AgABBAEGwjsCAADYCuI7AgABBAEHAjsCAADYCzI7AgABBAEG4jsCAADYCwI7AgABBACAFQQ9qQXhxIgBBeGoiATYC5I7AgABBAEHAjsCAADYCyI7AgABBACAFIABrIAhBWGoiAGpBCGoiBzYC3I7AgAAgASAHQQFyNgIEIAUgAGpBKDYCBEEAQYCAgAE2AvCOwIAAC0EAIQFBACgC3I7AgAAiACACTQ0AQQAgACACayIBNgLcjsCAAEEAQQAoAuSOwIAAIgAgAmoiBzYC5I7AgAAgByABQQFyNgIEIAAgAkEDcjYCBCAAQQhqDwsgAQscAAJAIABFDQAgACABEJOAgIAAAAsQlICAgAAAC3UAAkAgAUEBRw0AIABBfzYCACAAIAI2AgQPC0EAIQECQAJAIARBAEgNACAEEIOAgIAAIgENAUEBIQELIAEgBBCEgICAAAALAkAgBEUNACABIAMgBPwKAAALIAAgBDYCDCAAIAE2AgggACAENgIEIABBBDYCAAuOAgIDfwF+QQAhAwJAAkAgAUUNACACIQMCQAJAAkAgAg4CBAABC0EAIQMgAS0AACIEQVVqDgMDAQMBCyABLQAAIQQLIAEgBEH/AXFBK0YiBWohAQJAAkACQCACIAVrIgJBCUkNAEEAIQUDQCACRQ0CQQAhAyAFrUIKfiIGQiCIpw0EIAEtAABBUGoiBEEJSw0EIAFBAWohASACQX9qIQIgBCAGp2oiBSAETw0ADAULCyACDQFBACEFC0EBIQMMAgtBACEFA0ACQCABLQAAQVBqIgRBCU0NAEEAIQMMAwtBASEDIAFBAWohASAEIAVBCmxqIQUgAkF/aiICDQAMAgsLCyAAIAU2AgQgACADNgIAC2wBAn8CQAJAIABBfGooAgAiA0F4cSIEQQRBCCADQQNxIgMbIAFqSQ0AAkAgA0UNACAEIAFBJ2pLDQILIAAQjoCAgAAPC0HcicCAAEGMisCAABCPgICAAAALQZyKwIAAQcyKwIAAEI+AgIAAAAs4AQF/I4CAgIAAQRBrIgEkgICAgAAgAUGSg8CAADYCDCABIAA2AgggAUEIaiABQQxqEJeAgIAAAAvsAgICfwF8I4CAgIAAQRBrIgEkgICAgABBAC0AiI/AgAAhAkEAQQE6AIiPwIAAIAEgAjoADwJAIAJBAUYNAEQAAAAAAAAAACEDAkBBACkDkI/AgABCAVINAAJAAkACQAJAAkACQAJAAkACQAJAAkACQCAADgwAAQIDBAUGBwgJCgsMC0EAKAKgj8CAALghAwwLC0EAKAKkj8CAALghAwwKC0EAKAKoj8CAALghAwwJC0EAKAKsj8CAALghAwwIC0EAKAKwj8CAALghAwwHC0EAKAK0j8CAALghAwwGC0EAKAK4j8CAALghAwwFC0EAKAK8j8CAALghAwwEC0EAKALAj8CAALghAwwDC0EAKALEj8CAALghAwwCC0EAKAKkj8CAACICRQ0BQQApA5iPwIAAuiACuKMhAwwBC0EAKALIj8CAALghAwtBAEEAOgCIj8CAACABQRBqJICAgIAAIAMPCyABQQ9qEIiAgIAAAAuNAQEEf0EAIQECQCAAQQJJDQBBACEBQQIhAgNAAkACQCACIgNBAXFFDQBBAyECAkACQANAIAIgAyACbiIESw0BIAMgBCACbGtFDQQgAkECaiICRQ0CDAALCyABQQFqIQEMAgtBlIPAgAAQi4CAgAAACyABIANBAkZqIQELIANBAWohAiADIABHDQALCyABCxMAQbqGwIAAQTMgABCWgICAAAALFgACQCABRQ0AIAAgAUEBEIeAgIAACwtbAQF/QQAhAQJAAkAgAEEASA0AAkAgAA0AQQEPCyAAEIOAgIAAIgENAUEBIQELIAEgABCEgICAAAALAkAgAUF8ai0AAEEDcUUNACAARQ0AIAFBACAA/AsACyABC54HAQV/IABBeGoiASAAQXxqKAIAIgJBeHEiAGohAwJAAkAgAkEBcQ0AIAJBAnFFDQEgASgCACICIABqIQACQCABIAJrIgFBACgC4I7AgABHDQAgAygCBEEDcUEDRw0BQQAgADYC2I7AgAAgAyADKAIEQX5xNgIEIAEgAEEBcjYCBCADIAA2AgAPCyABIAIQkYCAgAALAkACQAJAAkACQAJAAkACQCADKAIEIgJBAnENACADQQAoAuSOwIAARg0CIANBACgC4I7AgABGDQUgAyACQXhxIgIQkYCAgAAgASACIABqIgBBAXI2AgQgASAAaiAANgIAIAFBACgC4I7AgABHDQFBACAANgLYjsCAAA8LIAMgAkF+cTYCBCABIABBAXI2AgQgASAAaiAANgIACyAAQYACSQ0BIAEgABC2gICAAEEAIQFBAEEAKAL4jsCAAEF/aiIANgL4jsCAACAARQ0CDAYLQQAgATYC5I7AgABBAEEAKALcjsCAACAAaiIANgLcjsCAACABIABBAXI2AgQCQCABQQAoAuCOwIAARw0AQQBBADYC2I7AgABBAEEANgLgjsCAAAsgAEEAKALwjsCAACIETQ0FQVBBACgC/I7AgAAiAWtBd3FBA0YNBUEAKALkjsCAACIARQ0FQQAhAkEAKALcjsCAACIFQSlJDQQgAUUNA0G4jMCAACEBA0ACQCABKAIAIgMgAEsNACAAIAMgASgCBGpJDQYLIAEoAgghAQwACwsCQAJAQQAoAtCOwIAAIgNBASAAQQN2dCICcQ0AQQAgAyACcjYC0I7AgAAgAEH4AXFByIzAgABqIgAhAwwBCyAAQfgBcSIAQciMwIAAaiEDIABB0IzAgABqKAIAIQALIAMgATYCCCAAIAE2AgwgASADNgIMIAEgADYCCA8LAkBBACgCwIzAgAAiAEUNAEEAIQEDQCABQQFqIQEgACgCCCIADQALC0EAIAFBACgCgI/AgAAiACABIABLG0F/IAAbNgL4jsCAAA8LQQAgATYC4I7AgABBAEEAKALYjsCAACAAaiIANgLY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fyOAgICAAEEQayIBJICAgIAAAkAgACgCACICKAIEIgNBAXFFDQAgAigCACECIAEgA0EBdjYCBCABIAI2AgAgAUGEicCAACAAKAIIIgAtAAggAC0ACRCfgICAAAALIAFBfzYCACABIAA2AgwgAUGgicCAACAAKAIIIgAtAAggAC0ACRCfgICAAAALgAEBA38CQAJAAkAgACgCACIBQQFIDQAgACgCBCICQXxqKAIAIgBBeHEiA0EEQQggAEEDcSIAGyABakkNAQJAIABFDQAgAyABQSdqSw0DCyACEI6AgIAACw8LQdyJwIAAQYyKwIAAEI+AgIAAAAtBnIrAgABBzIrAgAAQj4CAgAAAC1QAAkAgACgCAEF/Rg0AIAEoAgAgACgCBCAAKAIIIAEoAgQoAgwRgYCAgACAgICAAA8LIAEoAgAgASgCBCAAKAIMKAIAIgAoAgAgACgCBBCcgICAAAv9AQICfwF+I4CAgIAAQSBrIgIkgICAgAACQCABKAIAQX9HDQAgASgCDCEDIAJBADYCGCACQoCAgIAQNwIQIAJBEGpB7IjAgAAgAygCACIDKAIAIAMoAgQQnICAgAAaIAIgAigCGCIDNgIIIAIgAikCECIENwMAIAEgAzYCCCABIAQ3AgALIAEoAgghAyABQQA2AgggASkCACEEIAFCgICAgBA3AgAgAiADNgIYIAIgBDcDEAJAQQwQg4CAgAAiAQ0AQQRBDBCTgICAAAALIAEgAigCGDYCCCABIAIpAxA3AgAgAEGoi8CAADYCBCAAIAE2AgAgAkEgaiSAgICAAAuhAQICfwF+I4CAgIAAQSBrIgIkgICAgAACQCABKAIAQX9HDQAgASgCDCEDIAJBADYCHCACQoCAgIAQNwIUIAJBFGpB7IjAgAAgAygCACIDKAIAIAMoAgQQnICAgAAaIAIgAigCHCIDNgIQIAIgAikCFCIENwMIIAEgAzYCCCABIAQ3AgALIABBqIvAgAA2AgQgACABNgIAIAJBIGokgICAgAALnwEBAX8jgICAgABBEGsiAySAgICAAAJAIAIgAWoiASACTw0AQQBBABCEgICAAAALIANBBGogACgCACICIAAoAgQgAkEBdCICIAEgAiABSxsiAkEIIAJBCEsbIgIQrICAgAACQCADKAIEQQFHDQAgAygCCCADKAIMEISAgIAAAAsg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bG9ja3OYABAAXQAAABgAAAAsAAAAAAAAAAgAAAAEAAAAEgAAAAUAAAAMAAAABAAAABMAAAAAQbiLwAALzAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQD/DwAA';
+  const ns='http://www.w3.org/2000/svg';
+  const num=(x,d)=>{d=d||0;const s=Math.abs(x).toFixed(d);const p=s.split('.');p[0]=p[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.');return (x<0?'-':'')+p.join(',');};
+  const msg=t=>{$('#r10l2-out').textContent=t;};
+  const PRIMOS=[200000,500000,1000000,2000000,4000000];
+  const LINEAS=[12000,36000,60000,120000,180096];
+  let wasm=null,noche=null,corriendo=false;
+  const bytesWasm=Uint8Array.from(atob(WASM_B64),c=>c.charCodeAt(0));
+
+  // ---- la gemela en JavaScript de contar_primos (misma idea: división de prueba entre impares) ----
+  function esPrimo(n){
+    if(n<2)return false;
+    if(n%2===0)return n===2;
+    for(let d=3;d*d<=n;d+=2){if(n%d===0)return false;}
+    return true;
+  }
+  function contarPrimos(hasta){let c=0;for(let n=2;n<=hasta;n++){if(esPrimo(n))c++;}return c;}
+
+  // ---- la gemela en JavaScript del analizador: lee cada línea y suma, como Resumen::agregar ----
+  function analizarJS(texto){
+    const r={lineas:0,peticiones:0,mensajes:0,ilegibles:0,info:0,avisos:0,errores:0,d2:0,d4:0,d5:0,msTotal:0,msMax:0};
+    const METODOS=['GET','POST','PUT','PATCH','DELETE'];
+    const partir=t=>{const i=t.indexOf(' ');return i<0?[t,'']:[t.slice(0,i),t.slice(i+1).trimStart()];};
+    const lineas=texto.split('\n');
+    if(lineas.length&&lineas[lineas.length-1]==='')lineas.pop();
+    for(let linea of lineas){
+      r.lineas++;
+      linea=linea.trim();
+      if(!linea){r.ilegibles++;continue;}
+      let [hora,resto]=partir(linea);
+      let nivelTxt;[nivelTxt,resto]=partir(resto);
+      const nivel={INFO:0,WARN:1,ERROR:2}[nivelTxt];
+      if(nivelTxt===''||nivel===undefined){r.ilegibles++;continue;}
+      let servicio;[servicio,resto]=partir(resto);
+      if(servicio===''||resto===''){r.ilegibles++;continue;}
+      let [primera,despues]=partir(resto);
+      let estado=0,ms=0,peticion=false;
+      if(METODOS.includes(primera)){
+        let ruta;[ruta,despues]=partir(despues);
+        let estadoTxt;[estadoTxt,despues]=partir(despues);
+        let msTxt;[msTxt]=partir(despues);
+        estado=/^\d+$/.test(estadoTxt)?+estadoTxt:-1;
+        if(ruta===''||estado<100||estado>599||!/^\d+ms$/.test(msTxt)){r.ilegibles++;continue;}
+        ms=parseInt(msTxt,10);peticion=true;
+      }
+      if(nivel===0)r.info++;else if(nivel===1)r.avisos++;else r.errores++;
+      if(peticion){
+        r.peticiones++;
+        if(estado<300)r.d2++;else if(estado>=400&&estado<500)r.d4++;else if(estado>=500)r.d5++;
+        r.msTotal+=ms;if(ms>r.msMax)r.msMax=ms;
+      }else r.mensajes++;
+    }
+    return r;
+  }
+
+  function generarNoche(){ // el generador de examples/generar.rs (semilla 2026)
+    const M=(1n<<64n)-1n;let s=2026n;
+    const sig=()=>{s=(s*6364136223846793005n+1442695040888963407n)&M;return Number(s>>33n);};
+    const entre=(a,b)=>a+sig()%(b-a+1);
+    const dos=n=>(n<10?'0':'')+n;
+    const L=[];let indice=0;const ini=2400,fin=5220;
+    for(let seg=0;seg<7200;seg++){
+      const hora='2026-11-27T'+dos(19+Math.floor(seg/3600))+':'+dos(Math.floor(seg/60)%60)+':'+dos(seg%60)+'-05:00';
+      if(seg%60===0){
+        if(seg===38*60)L.push(hora+' INFO pedidos escalado automático: de 7 a 10 réplicas');
+        if(seg===82*60)L.push(hora+' INFO pedidos escalado automático: máximo 7 réplicas; réplicas 9 y 10 eliminadas');
+        if(seg>=ini&&seg<fin){L.push(hora+' WARN pedidos réplica 9 sin conexión a la base de datos');L.push(hora+' WARN pedidos réplica 10 sin conexión a la base de datos');}
+      }
+      const enFalla=seg>=ini&&seg<fin;
+      for(let k=0;k<25;k++){
+        const replica=enFalla?indice%10+1:indice%7+1;
+        const tipo=entre(1,100);
+        let metodo='GET',ruta;
+        if(tipo<=70)ruta='/api/v1/pedidos';
+        else if(tipo<=85)ruta='/api/v1/pedidos/'+entre(59501,59540);
+        else if(tipo<=95){metodo='POST';ruta='/api/v1/pedidos';}
+        else ruta='/salud/lista';
+        let nivel,estado,ms;
+        if(enFalla&&replica>=9){nivel='ERROR';estado=503;ms=entre(2000,2010);}
+        else if(tipo>70&&tipo<=85&&entre(1,100)===1){nivel='WARN';estado=404;ms=entre(5,20);}
+        else if(metodo==='POST'){nivel='INFO';estado=201;ms=entre(60,140);}
+        else if(ruta==='/salud/lista'){nivel='INFO';estado=200;ms=entre(1,5);}
+        else{nivel='INFO';estado=200;ms=entre(15,120);}
+        L.push(hora+' '+nivel+' pedidos '+metodo+' '+ruta+' '+estado+' '+ms+'ms');
+        indice++;
+      }
+    }
+    return L;
+  }
+
+  async function instanciar(){
+    const r=await WebAssembly.instantiate(bytesWasm,{});
+    wasm=r.instance.exports;
+  }
+  const mediana=a=>{const b=a.slice().sort((x,y)=>x-y);const m=b.length>>1;return b.length%2?b[m]:(b[m-1]+b[m])/2;};
+  const esperar=()=>new Promise(r=>setTimeout(r,20));
+
+  function rotulo(){
+    const q=$('#r10l2-que').value,k=+$('#r10l2-tam').value-1;
+    $('#r10l2-tam-o').textContent=q==='primos'?num(PRIMOS[k])+' (primos hasta N)':num(LINEAS[k])+' líneas';
+  }
+  function dibujar(js,cp,an){
+    const svg=$('#r10l2-svg');svg.textContent='';
+    const el=(n,a,t)=>{const e=document.createElementNS(ns,n);for(const k in a)e.setAttribute(k,a[k]);if(t!=null)e.textContent=t;return e;};
+    if(js==null){
+      svg.appendChild(el('text',{x:20,y:60,'class':'r10l2-t'},'Pulsa «Medir» para correr las dos versiones en tu navegador.'));
+      return;
+    }
+    const wa=cp+an,max=Math.max(js,wa,1e-6);
+    const x0=110,ancho=500,esc=ancho/max;
+    svg.appendChild(el('text',{x:20,y:16,'class':'r10l2-t'},'Tiempo mediano (más corto es mejor)'));
+    // JavaScript
+    svg.appendChild(el('text',{x:20,y:56,'class':'r10l2-t'},'JavaScript'));
+    svg.appendChild(el('rect',{x:x0,y:36,width:Math.max(2,js*esc),height:32,rx:4,'class':'r10l2-js'}));
+    svg.appendChild(el('text',{x:x0+Math.max(2,js*esc)+6,y:56,'class':'r10l2-m'},num(js,1)+' ms'));
+    // WebAssembly
+    svg.appendChild(el('text',{x:20,y:106,'class':'r10l2-t'},'WebAssembly'));
+    let x=x0;
+    if(cp>0){
+      const w=Math.max(2,cp*esc);
+      svg.appendChild(el('rect',{x:x,y:86,width:w,height:32,rx:4,'class':'r10l2-cp'}));x+=w;
+    }
+    const w2=Math.max(2,an*esc);
+    svg.appendChild(el('rect',{x:x,y:86,width:w2,height:32,rx:4,'class':'r10l2-wa'}));
+    svg.appendChild(el('text',{x:x+w2+6,y:106,'class':'r10l2-m'},num(wa,1)+' ms'));
+    if(cp>0){
+      svg.appendChild(el('text',{x:x0,y:134},'borde discontinuo: copiar el texto a la memoria del módulo ('+num(cp,1)+' ms)'));
+      svg.appendChild(el('text',{x:x0,y:148},'relleno: lo que tarda Rust en analizarlo ('+num(an,1)+' ms)'));
+    }
+    svg.setAttribute('viewBox','0 0 640 '+(cp>0?160:140));
+  }
+
+  async function medir(){
+    if(corriendo)return;
+    corriendo=true;
+    const btn=$('#r10l2-ir');btn.disabled=true;
+    try{
+      if(!wasm)await instanciar();
+      const q=$('#r10l2-que').value,k=+$('#r10l2-tam').value-1,reps=+$('#r10l2-n').value;
+      const J=[],C=[],A=[];
+      let lista='',iguales=true,desc='';
+      if(q==='texto'){
+        if(!noche){msg('Generando el registro de la noche en JavaScript (solo la primera vez)…');await esperar();noche=generarNoche();}
+      }
+      const texto=q==='texto'?noche.slice(0,LINEAS[k]).join('\n')+'\n':'';
+      for(let i=0;i<reps;i++){
+        msg('Corrida '+(i+1)+' de '+reps+'…');
+        await esperar();
+        if(q==='primos'){
+          const N=PRIMOS[k];
+          let t=performance.now();const a=contarPrimos(N);const tj=performance.now()-t;
+          t=performance.now();const b=wasm.contar_primos(N);const tw=performance.now()-t;
+          J.push(tj);C.push(0);A.push(tw);
+          if(a!==b)iguales=false;
+          desc=num(a)+' primos hasta '+num(N);
+          lista+='Corrida '+(i+1)+': JavaScript '+num(tj,1)+' ms · WebAssembly '+num(tw,1)+' ms\n';
+        }else{
+          let t=performance.now();const r=analizarJS(texto);const tj=performance.now()-t;
+          t=performance.now();
+          const bytes=new TextEncoder().encode(texto);
+          const dir=wasm.reservar(bytes.length);
+          new Uint8Array(wasm.memory.buffer,dir,bytes.length).set(bytes);
+          const t1=performance.now();
+          wasm.analizar_texto(dir,bytes.length);
+          const t2=performance.now();
+          wasm.liberar(dir,bytes.length);
+          J.push(tj);C.push(t1-t);A.push(t2-t1);
+          if(r.lineas!==wasm.campo(0)||r.peticiones!==wasm.campo(1)||r.errores!==wasm.campo(6)||r.d5!==wasm.campo(9)||r.msMax!==wasm.campo(11))iguales=false;
+          desc=num(r.lineas)+' líneas, '+num(r.d5)+' respuestas 5xx';
+          lista+='Corrida '+(i+1)+': JavaScript '+num(tj,1)+' ms · WebAssembly '+num(t1-t+t2-t1,1)+' ms (copiar '+num(t1-t,1)+' + analizar '+num(t2-t1,1)+')\n';
+        }
+      }
+      const mj=mediana(J),mc=mediana(C),ma=mediana(A);
+      const mw=mc+ma;
+      dibujar(mj,mc,ma);
+      $('#r10l2-d-js').textContent=num(mj,1)+' ms';
+      $('#r10l2-d-wa').textContent=num(mw,1)+' ms';
+      const ratio=mj/mw;
+      $('#r10l2-d-r').textContent=ratio>=1?'×'+num(ratio,1)+' a favor de Wasm':'×'+num(1/ratio,1)+' a favor de JS';
+      $('#r10l2-lista').textContent=lista.trim();
+      let t='Las dos dieron el mismo resultado ('+desc+')'+(iguales?'.':', pero ¡no coinciden en alguna cifra: algo anda mal!')+' ';
+      if(ratio>=1.1)t+='En tu máquina, WebAssembly fue '+num(ratio,1)+' veces más rápido que JavaScript';
+      else if(ratio<=0.9)t+='En tu máquina, JavaScript fue '+num(1/ratio,1)+' veces más rápido que WebAssembly';
+      else t+='En tu máquina las dos tardaron casi lo mismo';
+      t+=q==='texto'?' (contando el tiempo de copiar el texto a la memoria del módulo).':'.';
+      t+=' Es una medición de este navegador y de esta máquina, no una cifra del lenguaje: prueba con otros tamaños y en otro navegador. La primera corrida suele ser más lenta porque el motor aún está optimizando.';
+      msg(t);
+    }catch(e){msg('Error al medir: '+e.message);}
+    finally{corriendo=false;btn.disabled=false;}
+  }
+
+  function reiniciar(){
+    wasm=null;
+    dibujar(null);
+    $('#r10l2-d-js').textContent='—';$('#r10l2-d-wa').textContent='—';$('#r10l2-d-r').textContent='—';
+    $('#r10l2-lista').textContent='';
+    rotulo();
+    msg('Elige la función y el tamaño y pulsa «Medir». Cada versión corre en tu navegador, una tras otra, y se mide con performance.now().');
+  }
+
+  $('#r10l2-ir').addEventListener('click',medir);
+  $('#r10l2-rein').addEventListener('click',reiniciar);
+  $('#r10l2-que').addEventListener('change',()=>{rotulo();});
+  $('#r10l2-tam').addEventListener('input',rotulo);
+  reiniciar();
+})();
+</script>
+</body>
+</html>

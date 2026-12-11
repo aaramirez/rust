@@ -1,0 +1,867 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>unsafe y FFI · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="unsafe-y-ffi">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 11 DE 11</span><h1>`unsafe`, FFI y cuándo elegir Rust</h1><p class="lede">Todo el curso Rust prometió que el compilador impide los errores de memoria, y cada promesa tiene una letra pequeña: hay cosas que el compilador no puede comprobar, y para ellas Rust ofrece `unsafe`. Este capítulo es la letra pequeña, contada sin miedo. Qué permite `unsafe` y qué sigue vigilando el compilador, cómo se encierra lo inseguro en un módulo pequeño con una interfaz segura, cómo habla Rust con C y con Python (el analizador de Gonzalo Zambrano como módulo de Python), qué son las macros, cuándo conviene Rust frente a Go u otro lenguaje y cómo pedirle a un asistente de inteligencia artificial (IA) código que respete las reglas del proyecto.</p></header>
+<section><h2>Qué permite <code>unsafe</code> y qué sigue verificando el compilador</h2><div class="prose"><p>El analizador de Gonzalo Zambrano ya lee registros, maneja errores y reparte el trabajo entre hilos, y en todo el camino no escribió una sola línea <code>unsafe</code>. Pero la biblioteca estándar que usa, por dentro, sí las tiene: un <code>Vec</code> administra memoria cruda y un <code>Mutex</code> habla con el sistema operativo, y nada de eso lo puede comprobar el compilador. La pregunta de este apartado es cómo conviven las dos cosas: un lenguaje que promete seguridad y una palabra reservada que dice «aquí no te puedo ayudar».</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un edificio con puertas de seguridad. Casi todo el edificio funciona con tarjeta: el sistema verifica quién entra a cada oficina y no deja pasar a nadie a donde no le corresponde. Hay un cuarto de máquinas con una puerta sin sistema: ahí entra un técnico con una llave física y la <b>promesa</b> de que sabe lo que hace. El resto del edificio sigue vigilado, y el técnico no puede abrir la oficina de contabilidad por tener la llave del cuarto de máquinas. Y lo habitual es que ese cuarto sea pequeño, con un cartel que dice por qué es seguro entrar. <code>unsafe</code> es esa llave: no apaga el sistema, <b>abre cinco puertas concretas</b> a quien promete cuidar lo que hay detrás.</p></div><div class="prose"><p>La palabra <code>unsafe</code> (<i>inseguro</i>) se usa de cuatro formas: un <b>bloque</b> <code>unsafe { … }</code>, una función <code>unsafe fn</code>, un rasgo <code>unsafe trait</code> y la implementación <code>unsafe impl</code>. En los cuatro significa lo mismo: «el compilador no puede comprobar esto; lo garantizo yo». Dentro de un bloque <code>unsafe</code> se pueden hacer <b>cinco cosas</b> que fuera no se pueden, y solo cinco:</p><ol class="steps"><li><span><b>Desreferenciar</b> (<i>dereference</i>) <b>un puntero crudo</b> (leer o escribir lo que hay en la dirección a la que apunta).</span></li><li><span><b>Llamar a una función <code>unsafe</code></b>, incluidas las que vienen de C.</span></li><li><span><b>Acceder a una variable <code>static</code> mutable</b> (<code>static mut</code>: una variable global, que vive durante todo el programa y que cualquiera puede cambiar).</span></li><li><span><b>Implementar un rasgo <code>unsafe</code></b> (como <code>Send</code> y <code>Sync</code>, del <a href="https://aaramirez.github.io/rust/09-concurrencia.html" target="_blank" rel="noopener">capítulo 9</a>).</span></li><li><span><b>Acceder a un campo de una <code>union</code></b> (una estructura de C donde varios campos comparten los mismos bytes).</span></li></ol><p>Un <b>puntero crudo</b> (<i>raw pointer</i>, <code>*const T</code> o <code>*mut T</code>) es la dirección de un valor sin ninguna de las garantías de una referencia: puede ser nulo, apuntar a memoria ya liberada o estar mal alineado, y no cuenta préstamos. Crearlo es seguro; <b>usarlo</b> no. Es lo más cercano a un puntero de C, el lenguaje de los errores de memoria del <a href="https://aaramirez.github.io/rust/01-por-que-rust.html" target="_blank" rel="noopener">capítulo 1</a>. Sin el bloque, el compilador se detiene. Estos son los mensajes reales:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0133]: dereference of raw pointer is unsafe and requires unsafe block</span>
+<span class="ln"> 4 |     let leido = *puntero;</span>
+<span class="ln">   |                 ^^^^^^^^ dereference of raw pointer</span>
+<span class="ln">   = note: raw pointers may be null, dangling or unaligned; they can violate aliasing</span>
+<span class="ln">           rules and cause data races: all of these are undefined behavior</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0133]: call to unsafe function `dividir` is unsafe and requires unsafe block</span>
+<span class="ln"> 6 |     println!("{}", dividir(10, 2));</span>
+<span class="ln">   |                    ^^^^^^^^^^^^^^ call to unsafe function</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0133]: access to union field is unsafe and requires unsafe block</span>
+<span class="ln"> 8 |     println!("{}", n.real);</span>
+<span class="ln">   |                    ^^^^^^ access to union field</span>
+<span class="ln">   = note: the field may not be properly initialized: using uninitialized data</span>
+<span class="ln">           will cause undefined behavior</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0200]: the trait `Seguro` requires an `unsafe impl` declaration</span>
+<span class="ln"> 3 | impl Seguro for Caja {}</span>
+<span class="ln">   | ^^^^^^^^^^^^^^^^^^^^</span>
+<span class="ln">help: add `unsafe` to this trait implementation</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Aparece una expresión que conviene definir: <b>comportamiento indefinido</b> (<i>undefined behavior</i>, UB). No es «un error que se nota»: es que el programa rompió una regla del lenguaje y, desde ese momento, <b>cualquier cosa puede pasar</b>: un fallo inmediato, un resultado equivocado que aparece una semana después, o un programa que parece funcionar y es explotable. El compilador, además, asume que el UB no ocurre y optimiza a partir de esa suposición, así que el daño puede aparecer lejos de la línea culpable. Los errores de memoria de C del capítulo 1 son UB; la promesa de Rust es que <b>el código seguro nunca tiene UB</b>, y <code>unsafe</code> es el lugar donde esa promesa pasa a manos de quien escribe el bloque. Cómo se explotan en la práctica está en <a href="https://aaramirez.github.io/seguridad-informatica/03-errores-de-memoria.html" target="_blank" rel="noopener">Seguridad informática, capítulo 3</a>.</p></div><figure class="fig fig-esquema" id="11-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:740px" role="img" aria-label="Las cinco cosas de unsafe y lo que no cambia. Un recuadro grande es todo el Rust seguro, donde el compilador comprueba tipos, ownership, préstamos, lifetimes, Send y Sync y los límites de los arreglos. Dentro, un recuadro pequeño de otro color es el bloque unsafe, con cinco puertas: desreferenciar un puntero crudo, llamar a una función unsafe, usar un static mut, implementar un rasgo unsafe y leer un campo de una union. Una nota dice que el bloque unsafe no apaga el verificador de préstamos ni los tipos.">
+<defs>
+<marker id="f11d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f11d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f11d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f11d1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="16" width="860" height="350" rx="16" class="c-red" />
+<text x="40" y="42" class="t t-b k-red" text-anchor="start" >RUST SEGURO: el compilador comprueba todo esto, también dentro de un bloque unsafe</text>
+<rect x="40" y="56" width="59" height="26" rx="13" class="caja" />
+<text x="69.5" y="73.0" class="t t-s" text-anchor="middle" >tipos</text>
+<rect x="109" y="56" width="185" height="26" rx="13" class="caja" />
+<text x="201.5" y="73.0" class="t t-s" text-anchor="middle" >ownership y movimientos</text>
+<rect x="304" y="56" width="164" height="26" rx="13" class="caja" />
+<text x="386.0" y="73.0" class="t t-s" text-anchor="middle" >préstamos (&amp; y &amp;mut)</text>
+<rect x="478" y="56" width="87" height="26" rx="13" class="caja" />
+<text x="521.5" y="73.0" class="t t-s" text-anchor="middle" >lifetimes</text>
+<rect x="575" y="56" width="101" height="26" rx="13" class="caja" />
+<text x="625.5" y="73.0" class="t t-s" text-anchor="middle" >Send y Sync</text>
+<rect x="686" y="56" width="185" height="26" rx="13" class="caja" />
+<text x="778.5" y="73.0" class="t t-s" text-anchor="middle" >límites de los arreglos</text>
+<rect x="70" y="106" width="760" height="232" rx="14" class="c-fis" />
+<text x="90" y="132" class="t t-b k-fis" text-anchor="start" >unsafe { … }   ·   cinco permisos más, y la promesa de usarlos bien</text>
+<rect x="90" y="150" width="134" height="112" rx="10" class="caja" />
+<rect x="98" y="158" width="22" height="22" rx="11" class="c-fis" />
+<text x="109" y="174" class="t t-b" text-anchor="middle" >1</text>
+<text x="157" y="204" class="t t-s" text-anchor="middle" >desreferenciar</text>
+<text x="157" y="221" class="t t-s" text-anchor="middle" >un puntero crudo</text>
+<text x="157" y="238" class="t t-s" text-anchor="middle" >*p</text>
+<rect x="234" y="150" width="134" height="112" rx="10" class="caja" />
+<rect x="242" y="158" width="22" height="22" rx="11" class="c-fis" />
+<text x="253" y="174" class="t t-b" text-anchor="middle" >2</text>
+<text x="301" y="204" class="t t-s" text-anchor="middle" >llamar a una</text>
+<text x="301" y="221" class="t t-s" text-anchor="middle" >función unsafe</text>
+<text x="301" y="238" class="t t-s" text-anchor="middle" >(incluida la de C)</text>
+<rect x="378" y="150" width="134" height="112" rx="10" class="caja" />
+<rect x="386" y="158" width="22" height="22" rx="11" class="c-fis" />
+<text x="397" y="174" class="t t-b" text-anchor="middle" >3</text>
+<text x="445" y="204" class="t t-s" text-anchor="middle" >usar una</text>
+<text x="445" y="221" class="t t-s" text-anchor="middle" >variable</text>
+<text x="445" y="238" class="t t-s" text-anchor="middle" >static mut</text>
+<rect x="522" y="150" width="134" height="112" rx="10" class="caja" />
+<rect x="530" y="158" width="22" height="22" rx="11" class="c-fis" />
+<text x="541" y="174" class="t t-b" text-anchor="middle" >4</text>
+<text x="589" y="204" class="t t-s" text-anchor="middle" >implementar un</text>
+<text x="589" y="221" class="t t-s" text-anchor="middle" >rasgo unsafe</text>
+<text x="589" y="238" class="t t-s" text-anchor="middle" >(Send, Sync)</text>
+<rect x="666" y="150" width="134" height="112" rx="10" class="caja" />
+<rect x="674" y="158" width="22" height="22" rx="11" class="c-fis" />
+<text x="685" y="174" class="t t-b" text-anchor="middle" >5</text>
+<text x="733" y="204" class="t t-s" text-anchor="middle" >leer un campo</text>
+<text x="733" y="221" class="t t-s" text-anchor="middle" >de una union</text>
+<text x="733" y="238" class="t t-s" text-anchor="middle" >(bytes compartidos)</text>
+<rect x="90" y="276" width="720" height="48" rx="8" class="caja" />
+<text x="450" y="296" class="t t-s" text-anchor="middle" >unsafe NO apaga el verificador de préstamos, ni los tipos, ni los límites de los arreglos:</text>
+<text x="450" y="312" class="t t-s" text-anchor="middle" >solo agrega estos cinco permisos. Por eso el bloque se hace lo más pequeño posible.</text>
+<rect x="20" y="380" width="860" height="40" rx="8" class="caja" />
+<text x="450" y="404" class="t t-s t-m" text-anchor="middle" >Código seguro: ninguna combinación de llamadas puede causar comportamiento indefinido. Dentro de unsafe, esa garantía la pone el programador.</text>
+</svg></div><figcaption><b>Las cinco cosas de <code>unsafe</code>, y lo que no cambia.</b> Un círculo grande es todo el Rust seguro: tipos, ownership, préstamos, lifetimes, <code>Send</code> y <code>Sync</code>, límites de los arreglos. Dentro, un recuadro pequeño y de otro color es el bloque <code>unsafe</code>, con las cinco puertas que abre: desreferenciar un puntero crudo, llamar a una función <code>unsafe</code>, usar un <code>static mut</code>, implementar un rasgo <code>unsafe</code> y leer un campo de una <code>union</code>. Una nota dice lo importante: el bloque <code>unsafe</code> no apaga el verificador de préstamos ni los tipos; dentro del bloque se siguen revisando.</figcaption></figure><div class="prose"><p>El error más común es creer que <code>unsafe</code> es «el modo sin reglas». No lo es. Dentro de un bloque <code>unsafe</code>, el verificador de préstamos <b>sigue funcionando</b>, los tipos <b>siguen comprobándose</b> y un índice fuera de rango en un arreglo <b>sigue produciendo pánico</b>. Lo único que cambia es la lista de cinco permisos. Por eso un bloque <code>unsafe</code> se puede (y se debe) hacer pequeño: cada línea de más es una línea que un revisor tiene que auditar a mano. Tres detalles de la edición 2024 refuerzan esto: las declaraciones <code>extern</code> ahora se escriben <code>unsafe extern</code> (estable desde Rust 1.82, octubre de 2024); dentro de una <code>unsafe fn</code> cada operación peligrosa vuelve a necesitar su propio bloque <code>unsafe</code>, y el compilador avisa si falta; y tomar una referencia a un <code>static mut</code> es un error de compilación, porque casi siempre es UB.</p><p>La contraparte práctica es mostrar cuánto <code>unsafe</code> hay de verdad: poco, y concentrado. En el proyecto del curso, <b>ninguna</b> línea del analizador lo necesita. La regla de estilo del proyecto lo dice así: <code>unsafe</code> solo <b>encapsulado</b> y con un comentario <code>// SEGURIDAD:</code> que explique por qué es correcto. Eso es lo que sigue.</p></div></section>
+<section><h2>Abstracciones seguras sobre código inseguro</h2><div class="prose"><p>La idea central del capítulo, y la mejor práctica de la comunidad: no se evita <code>unsafe</code>, se <b>encierra</b>. Se escribe en un módulo o una función pequeña, con una interfaz que <b>no se puede usar mal</b>. Quien llama a esa función no escribe <code>unsafe</code>, y si la función está bien escrita, no puede provocar UB sin importar lo que haga.</p><p>El ejemplo clásico es repartir un trozo mutable en dos mitades que se puedan usar a la vez, como hace <code>split_at_mut</code> de la biblioteca estándar. Con las reglas de préstamos del <a href="https://aaramirez.github.io/rust/05-prestamos-y-lifetimes.html" target="_blank" rel="noopener">capítulo 5</a>, el intento ingenuo no compila:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn partir_en_dos&lt;T&gt;(datos: &amp;mut [T], medio: usize) -&gt; (&amp;mut [T], &amp;mut [T]) {</span>
+<span class="ln">    (&amp;mut datos[..medio], &amp;mut datos[medio..])</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0499]: cannot borrow `*datos` as mutable more than once at a time</span>
+<span class="ln"> 2 |     (&amp;mut datos[..medio], &amp;mut datos[medio..])</span>
+<span class="ln">   |     ---------------------------^^^^^----------</span>
+<span class="ln">   |     |     |                    |</span>
+<span class="ln">   |     |     |                    second mutable borrow occurs here</span>
+<span class="ln">   |     |     first mutable borrow occurs here</span>
+<span class="ln">   = help: use `.split_at_mut(position)` to obtain two mutable non-overlapping sub-slices</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El compilador no sabe que <code>[..medio]</code> y <code>[medio..]</code> no se tocan; para él ambos son «un préstamo mutable de <code>datos</code>». Nosotros sí lo sabemos, y se lo decimos con <code>unsafe</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn partir_en_dos&lt;T&gt;(datos: &amp;mut [T], medio: usize) -&gt; (&amp;mut [T], &amp;mut [T]) {</span>
+<span class="ln">    let largo = datos.len();</span>
+<span class="ln">    assert!(medio &lt;= largo, "el corte {medio} no cabe en {largo} elementos");</span>
+<span class="ln">    let puntero = datos.as_mut_ptr();</span>
+<span class="ln">    // SEGURIDAD: `puntero` sale de un `&amp;mut [T]` válido para `largo` elementos, y</span>
+<span class="ln">    // `medio &lt;= largo` (lo comprobó el `assert!` de arriba). Los dos trozos cubren</span>
+<span class="ln">    // `[0, medio)` y `[medio, largo)`: no se solapan, así que no hay dos `&amp;mut` al</span>
+<span class="ln">    // mismo elemento. Ambos viven mientras viva el préstamo de `datos`.</span>
+<span class="ln">    unsafe {</span>
+<span class="ln">        (</span>
+<span class="ln">            slice::from_raw_parts_mut(puntero, medio),</span>
+<span class="ln">            slice::from_raw_parts_mut(puntero.add(medio), largo - medio),</span>
+<span class="ln">        )</span>
+<span class="ln">    }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Mira cómo está construida la frontera. La firma de la función, su <b>API</b> (<i>Application Programming Interface</i>, la interfaz que ofrece), es <b>segura</b>: no dice <code>unsafe</code>, y quien la llama no necesita escribirlo. Dentro, todo lo que el compilador sí puede comprobar (la longitud, el <code>assert!</code>) está <b>fuera</b> del bloque <code>unsafe</code>; adentro queda lo mínimo. El comentario <code>// SEGURIDAD:</code> (en inglés, <i>SAFETY:</i>, en la mayoría de los proyectos) es la <b>prueba</b>: enumera las condiciones que <code>from_raw_parts_mut</code> exige y explica por qué aquí se cumplen. Si el <code>assert!</code> desaparece, la función sigue compilando, pero ahora es <b>incorrecta</b>: <code>partir_en_dos(&amp;mut v, 99)</code> crearía un trozo que se sale del arreglo, con UB, desde una función que dice ser segura (en modo depuración, la resta <code>largo - medio</code> se desborda y entra en pánico, y eso lo disimula; en <i>release</i> no hay esa red de seguridad). A eso se le llama una función <b>no sólida</b> (<i>unsound</i>): una API segura que puede causar UB. Es el único pecado grave en este terreno.</p></div><figure class="fig fig-arquitectura" id="11-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:740px" role="img" aria-label="La frontera unsafe dentro de una abstracción segura. Tres capas, de afuera hacia adentro. Afuera, el código del llamador, que usa partir_en_dos(&amp;mut v, 4) sin escribir unsafe. En medio, la función segura, que comprueba medio menor o igual que el largo con assert. Adentro, un recuadro pequeño: el bloque unsafe con su comentario SEGURIDAD. Una flecha de entrada dice el contrato que el llamador no puede violar, y una de salida, dos trozos que no se solapan. La frontera se marca con una línea gruesa.">
+<defs>
+<marker id="f11d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f11d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f11d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f11d2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="20" width="860" height="390" rx="14" class="caja" />
+<text x="38" y="46" class="t t-xs t-m" text-anchor="start" >CÓDIGO DEL LLAMADOR (sin unsafe)</text>
+<text x="38" y="70" class="t t-s t-mono" text-anchor="start" >let (izq, der) = partir_en_dos(&amp;mut v, 4);</text>
+<rect x="70" y="100" width="760" height="290" rx="14" class="c-enl" style="stroke-width:3"/>
+<text x="88" y="126" class="t t-s t-mono k-enl" text-anchor="start" >fn partir_en_dos&lt;T&gt;(datos: &amp;mut [T], medio: usize) -&gt; (&amp;mut [T], &amp;mut [T])</text>
+<text x="88" y="146" class="t t-s" text-anchor="start" >La firma es SEGURA: lo que se promete a quien llama.</text>
+<rect x="90" y="160" width="330" height="78" rx="8" class="caja" />
+<text x="255.0" y="180.5" class="t t-s" text-anchor="middle" >Lo que el compilador comprueba</text>
+<text x="255.0" y="195.5" class="t t-s" text-anchor="middle" >let largo = datos.len();</text>
+<text x="255.0" y="210.5" class="t t-s" text-anchor="middle" >assert!(medio &lt;= largo);</text>
+<text x="255.0" y="225.5" class="t t-s" text-anchor="middle" >(fuera del bloque unsafe)</text>
+<rect x="450" y="160" width="360" height="210" rx="12" class="c-fis" style="stroke-width:2.5"/>
+<text x="466" y="184" class="t t-b t-mono k-fis" text-anchor="start" >unsafe {</text>
+<text x="466" y="206" class="t t-xs t-mono" text-anchor="start" >// SEGURIDAD: el puntero sale de un</text>
+<text x="466" y="221" class="t t-xs t-mono" text-anchor="start" >// &amp;mut [T] válido, medio &lt;= largo y</text>
+<text x="466" y="236" class="t t-xs t-mono" text-anchor="start" >// los trozos no se solapan.</text>
+<text x="466" y="251" class="t t-xs t-mono" text-anchor="start" >from_raw_parts_mut(p, medio)</text>
+<text x="466" y="266" class="t t-xs t-mono" text-anchor="start" >from_raw_parts_mut(p.add(medio),</text>
+<text x="466" y="281" class="t t-xs t-mono" text-anchor="start" >                   largo - medio)</text>
+<text x="466" y="358" class="t t-b t-mono k-fis" text-anchor="start" >}</text>
+<path d="M420 200C430 200 440 200 448 200" class="ln s-fis" marker-end="url(#f11d2-w)" style="stroke-width:2" fill="none"/>
+<rect x="90" y="252" width="330" height="54" rx="8" class="caja" />
+<text x="255.0" y="275.5" class="t t-s" text-anchor="middle" >Entrada: el contrato que el llamador</text>
+<text x="255.0" y="290.5" class="t t-s" text-anchor="middle" >no puede violar (el assert lo hace cumplir)</text>
+<rect x="90" y="320" width="330" height="50" rx="8" class="c-enl" />
+<text x="255.0" y="341.5" class="t t-s" text-anchor="middle" >Salida: dos trozos que no se solapan,</text>
+<text x="255.0" y="356.5" class="t t-s" text-anchor="middle" >vivos mientras viva el préstamo de datos</text>
+<text x="450" y="428" class="t t-s t-m" text-anchor="middle" >La línea gruesa verde es la frontera: hacia afuera todo es seguro; la promesa vive en un bloque pequeño y explicado.</text>
+</svg></div><figcaption><b>La frontera <code>unsafe</code> dentro de una abstracción segura.</b> Tres capas, de afuera hacia adentro. Afuera, el código del llamador: usa <code>partir_en_dos(&amp;mut v, 4)</code> sin <code>unsafe</code>. En medio, la función segura: comprueba <code>medio &lt;= largo</code> con <code>assert!</code> (verificado por el compilador y por el programador). Adentro, un recuadro pequeño: el bloque <code>unsafe</code> con el comentario <code>// SEGURIDAD:</code>. Una flecha de entrada dice «el contrato: lo que el llamador no puede violar» y una de salida, «el resultado: dos trozos que no se solapan». La frontera se marca con una línea gruesa.</figcaption></figure><div class="prose"><p>Tres reglas de oficio salen de aquí. <b>La seguridad es una propiedad de la interfaz</b>: da igual cuántas líneas <code>unsafe</code> haya dentro si ninguna combinación de llamadas seguras puede romper la promesa. <b>Cada bloque lleva su comentario <code>// SEGURIDAD:</code></b> (en la comunidad, <code>// SAFETY:</code>; Clippy, el revisor de código que viene con <code>cargo</code>, tiene una regla, <code>undocumented_unsafe_blocks</code>, desactivada por omisión, que busca justo la palabra inglesa, así que este proyecto, que escribe <code>SEGURIDAD</code>, revisa con la vista y con un <code>grep</code>). Las funciones públicas <code>unsafe fn</code> llevan además una sección <code># Safety</code> en su documentación con las condiciones que debe cumplir el llamador. Y <b>cuando la condición no la puede garantizar la función, la función es <code>unsafe fn</code></b>: así el llamador asume el contrato y el compilador lo obliga a escribir <code>unsafe</code> en su llamada. El mismo <code>partir_en_dos</code> sin el <code>assert!</code> debería declararse <code>unsafe fn</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0133]: call to unsafe function `partir_en_dos` is unsafe and requires unsafe block</span>
+<span class="ln">14 |     let (a, b) = partir_en_dos(&amp;mut v, 2);</span>
+<span class="ln">   |                  ^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Para encontrar UB existe una herramienta, <b>Miri</b>, un intérprete de Rust que ejecuta el programa y detiene la corrida cuando algo rompe las reglas (acceso fuera de límites, uso de memoria liberada, punteros mal alineados). Se instala con <code>rustup</code> en el canal <i>nightly</i> y vale la pena en cualquier <i>crate</i> (un paquete de código de Rust) con <code>unsafe</code>; no la usamos aquí. Y por si quieres ver más: la biblioteca estándar misma está llena de estas abstracciones (<code>Vec</code>, <code>String</code>, <code>Rc</code>, <code>Mutex</code>), con muchos ojos sobre cada bloque <code>unsafe</code>.</p></div><div class="lab" id="11-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La frontera insegura: marca el bloque <code>unsafe</code> de una función y mira qué garantías se pierden adentro</h3></div><p class="hint">Elige qué líneas de <code>partir_en_dos</code> van dentro del bloque <code>unsafe</code>, si la función incluye su <code>assert!</code> y cómo se declara (<code>fn</code> o <code>unsafe fn</code>). El laboratorio te dice si compila (con los mensajes reales de Rust 1.100.1, abreviando rutas), cuántas líneas tendría que auditar un revisor y si la función quedó sólida o no. Prueba el mínimo (el bloque de las líneas 4 a 7, que encierra solo las dos llamadas a <code>from_raw_parts_mut</code>), mete todo adentro y quita el <code>assert!</code>.</p><style>
+[id="11-lab-1"] .r11l1-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
+[id="11-lab-1"] .r11l1-caja{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="11-lab-1"] .r11l1-rot{font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:4px}
+[id="11-lab-1"] .r11l1-cod{margin:0;font:500 .74rem/1.55 var(--f-mono);color:var(--ink);overflow-x:auto}
+[id="11-lab-1"] .r11l1-l{display:block;white-space:pre;padding:0 4px;border-radius:4px}
+[id="11-lab-1"] .r11l1-l.r11l1-in{background:var(--warm-soft);box-shadow:inset 3px 0 0 var(--warm)}
+[id="11-lab-1"] .r11l1-l.r11l1-fuera{opacity:.55}
+[id="11-lab-1"] pre.r11l1-msg{margin:0;font:500 .72rem/1.45 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+[id="11-lab-1"] pre.r11l1-msg.r11l1-err{color:var(--warm)}
+[id="11-lab-1"] .r11l1-ver{display:inline-block;font:700 .85rem var(--f-display);padding:4px 12px;border-radius:999px;border:1.5px solid var(--line)}
+[id="11-lab-1"] .r11l1-ver.r11l1-mal{background:var(--warm-soft);border-color:var(--warm);color:var(--warm)}
+[id="11-lab-1"] .r11l1-ver.r11l1-bien{background:var(--good-soft);border-color:var(--good);color:var(--good)}
+[id="11-lab-1"] .r11l1-ver.r11l1-raro{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+[id="11-lab-1"] .r11l1-datos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
+[id="11-lab-1"] .r11l1-dato{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;display:grid;gap:2px;min-width:0}
+[id="11-lab-1"] .r11l1-dato b{font:700 1.05rem var(--f-display);color:var(--accent)}
+[id="11-lab-1"] .r11l1-dato span{font:500 .72rem var(--f-display);color:var(--muted)}
+[id="11-lab-1"] .r11l1-lista{margin:0;padding-left:1.1em;font:500 .82rem/1.5 var(--f-display);color:var(--ink)}
+[id="11-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="opciones">
+  <label>Dónde pones el bloque unsafe
+    <select id="r11l1-donde" aria-label="Dónde se escribe el bloque unsafe">
+      <option value="min" selected>Solo la expresión que lo necesita (líneas 4 a 7)</option>
+      <option value="medio">Desde el puntero hasta el final (líneas 3 a 7)</option>
+      <option value="todo">Todo el cuerpo (líneas 1 a 7)</option>
+      <option value="una">Solo la primera llamada (línea 5)</option>
+      <option value="ninguno">En ninguna parte</option>
+    </select></label>
+  <label>La firma de la función
+    <select id="r11l1-firma" aria-label="Cómo se declara la función">
+      <option value="fn" selected>fn (segura)</option>
+      <option value="unsafe">unsafe fn</option>
+    </select></label>
+  <label><input type="checkbox" id="r11l1-assert" checked> Incluir el assert! (línea 2)</label>
+</div>
+<div><span class="r11l1-ver" id="r11l1-ver"></span></div>
+<div class="r11l1-cols">
+  <div class="r11l1-caja"><span class="r11l1-rot">La función (en rojo, lo que queda dentro de unsafe)</span><pre class="r11l1-cod" id="r11l1-cod" aria-label="Código de partir_en_dos"></pre></div>
+  <div class="r11l1-caja"><span class="r11l1-rot">Lo que responde el compilador (Rust 1.100.1)</span><pre class="r11l1-msg" id="r11l1-msg"></pre></div>
+</div>
+<div class="r11l1-datos">
+  <div class="r11l1-dato"><b id="r11l1-n">0</b><span>líneas que un revisor debe auditar a mano</span></div>
+  <div class="r11l1-dato"><b id="r11l1-s">—</b><span>¿la función es sólida? (¿puede causar UB desde código seguro?)</span></div>
+  <div class="r11l1-dato"><b id="r11l1-c">—</b><span>quién escribe <code>unsafe</code> al llamarla</span></div>
+</div>
+<div class="r11l1-caja"><span class="r11l1-rot">Qué sigue vigilando el compilador y qué pasa a tu cargo</span><ul class="r11l1-lista" id="r11l1-lista"></ul></div>
+<div class="readout texto" aria-live="polite"><span id="r11l1-out"></span></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Una abstracción segura, con hilos</h3></div><p>Desde la raíz del proyecto <code>analizador-rs</code> (<a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">capítulo 3</a>):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap11_seguro</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo clippy --example cap11_seguro -- -D warnings</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre el ejemplo: llena un arreglo desde dos hilos, cada uno con su mitad, sin candados.</span></li><li><span>Abre <code>examples/cap11_seguro.rs</code>, borra la instrucción <code>assert!(...)</code> completa (son 4 líneas, porque <code>rustfmt</code> la reparte) y vuelve a correr Clippy y el ejemplo.</span></li><li><span>Vuelve a poner el <code>assert!</code>; en <code>main</code>, cambia el 4 por 99 en <code>partir_en_dos(&amp;mut contadores, 4)</code> y corre.</span></li></ol><p><b>Qué observar:</b> el primer comando imprime <code>[1, 1, 1, 1, 2, 2, 2, 2]</code> y, para los resúmenes, <code>hilo 0: 1 petición, 0 con 5xx</code> y <code>hilo 1: 1 petición, 1 con 5xx</code>. Sin el <code>assert!</code>, el programa <b>sigue compilando</b>, y Clippy no se queja: el compilador no ve el problema, y es la lección. Con el <code>assert!</code> y un corte de 99, el programa se detiene con un pánico claro (<code>el corte 99 no cabe en 8 elementos</code>) en lugar de un acceso fuera de límites.</p></div></section>
+<section><h2>FFI: llamar a C desde Rust y a Rust desde C</h2><div class="prose"><p>Mucho del software que importa está escrito en C, y muchos lenguajes hablan entre sí a través de <b>su</b> interfaz: el sistema operativo, las bibliotecas de criptografía, las de bases de datos. La <b>FFI</b> (<i>Foreign Function Interface</i>, interfaz de funciones externas) es el mecanismo para llamar código escrito en otro lenguaje. Para Rust, ese otro lenguaje es casi siempre C, porque C tiene una <b>ABI</b> estable (<i>Application Binary Interface</i>, la convención de bajo nivel de cómo se pasan argumentos y resultados entre funciones), que todos los lenguajes saben imitar.</p><p>Dos hechos de C que el lector probablemente no conoce, y que explican toda la FFI. Uno: en C <b>no existe <code>String</code></b>: un texto es una secuencia de bytes que termina en un byte cero (<code>'\0'</code>), y una función recibe un <b>puntero</b> a la primera letra y camina hasta encontrar el cero. Dos: en C nadie comprueba nada de lo que pasa por esa frontera, ni la longitud ni si el puntero es válido. Veamos una función real de la biblioteca estándar de C, <code>strlen</code>, que cuenta cuántos bytes tiene un texto. Su declaración en C es:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">size_t strlen(const char *s);</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Línea a línea: <code>size_t</code> es un entero sin signo del tamaño de un puntero (el resultado: cuántos bytes); <code>strlen</code> es el nombre; <code>const char *s</code> es «un puntero a un carácter que no voy a modificar», es decir, la dirección del primer byte del texto. Para llamarla desde Rust:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">use std::ffi::{CString, c_char, c_int};</span>
+<span class="ln"></span>
+<span class="ln">unsafe extern "C" {</span>
+<span class="ln">    fn strlen(texto: *const c_char) -&gt; usize;</span>
+<span class="ln">    safe fn abs(n: c_int) -&gt; c_int;</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">fn largo_en_c(texto: &amp;str) -&gt; Result&lt;usize, Box&lt;dyn Error&gt;&gt; {</span>
+<span class="ln">    let texto_c = CString::new(texto)?;            // agrega el cero final</span>
+<span class="ln">    // SEGURIDAD: `texto_c.as_ptr()` apunta a un texto terminado en cero que sigue vivo</span>
+<span class="ln">    // durante toda la llamada, y `strlen` solo lee hasta ese cero.</span>
+<span class="ln">    Ok(unsafe { strlen(texto_c.as_ptr()) })</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El bloque <code>unsafe extern "C" { … }</code> declara lo que <b>C tiene</b>, y Rust confía en que la declaración es cierta, porque no puede ver dentro de C (de ahí el <code>unsafe</code>: si te equivocas de tipos, el UB es tuyo). <code>"C"</code> es la ABI. Los tipos <code>c_char</code> y <code>c_int</code> son los de C, que cambian de tamaño según el sistema. Cada función declarada se llama con <code>unsafe</code>, salvo las que se marcan <code>safe fn</code>, como <code>abs</code> (valor absoluto de un entero), que no tiene condiciones: acepta cualquier entero. La marca <code>safe</code> la pone quien escribe la declaración, y es también una promesa.</p><p><code>CString</code> es la pieza que traduce entre los dos mundos: un <code>String</code> de Rust no termina en cero (guarda su longitud aparte) y puede contener ceros en el medio, y C creería que ahí termina el texto. <code>CString::new</code> agrega el cero final y <b>falla</b> si hay uno en el medio. En sentido contrario, <code>CStr</code> es una vista prestada de un texto de C. Y desde Rust 1.77 existen literales como <code>c"hola"</code>, ya terminados en cero.</p></div><figure class="fig fig-flujo" id="11-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:740px" role="img" aria-label="Qué pasa en la llamada a strlen. Cuatro pasos de izquierda a derecha. Uno: el texto de Rust, bytes más una longitud. Dos: CString new copia los bytes y agrega un byte cero al final; falla si ya hay uno adentro. Tres: el puntero as_ptr viaja por la frontera unsafe a la función de C, que camina byte por byte hasta el cero. Cuatro: el número vuelve como usize a Rust. Abajo, la memoria: los bytes del texto y el cero final destacado.">
+<defs>
+<marker id="f11d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f11d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f11d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f11d3-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="40" width="190" height="130" rx="12" class="c-red" />
+<rect x="30" y="50" width="24" height="24" rx="12" class="caja" />
+<text x="42" y="67" class="t t-b" text-anchor="middle" >1</text>
+<text x="64" y="67" class="t t-b" text-anchor="start" >El &amp;str de Rust</text>
+<text x="34" y="100" class="t t-s" text-anchor="start" >bytes + longitud</text>
+<text x="34" y="115" class="t t-s" text-anchor="start" >"réplica 9 …"</text>
+<path d="M210 105L238 105" class="ln s-fis" marker-end="url(#f11d3-w)" style="stroke-width:2" fill="none"/>
+<rect x="238" y="40" width="190" height="130" rx="12" class="c-red" />
+<rect x="248" y="50" width="24" height="24" rx="12" class="caja" />
+<text x="260" y="67" class="t t-b" text-anchor="middle" >2</text>
+<text x="282" y="67" class="t t-b" text-anchor="start" >CString::new</text>
+<text x="252" y="100" class="t t-s" text-anchor="start" >copia los bytes</text>
+<text x="252" y="115" class="t t-s" text-anchor="start" >y agrega un 0 final</text>
+<text x="252" y="130" class="t t-s" text-anchor="start" >(falla si ya hay un 0)</text>
+<path d="M428 105L456 105" class="ln s-fis" marker-end="url(#f11d3-w)" style="stroke-width:2" fill="none"/>
+<rect x="456" y="40" width="190" height="130" rx="12" class="c-fis" />
+<rect x="466" y="50" width="24" height="24" rx="12" class="caja" />
+<text x="478" y="67" class="t t-b" text-anchor="middle" >3</text>
+<text x="500" y="67" class="t t-b" text-anchor="start" >strlen (C)</text>
+<text x="470" y="100" class="t t-s" text-anchor="start" >recibe un puntero</text>
+<text x="470" y="115" class="t t-s" text-anchor="start" >camina hasta el 0</text>
+<text x="470" y="130" class="t t-s" text-anchor="start" >y cuenta los bytes</text>
+<path d="M646 105L674 105" class="ln s-fis" marker-end="url(#f11d3-w)" style="stroke-width:2" fill="none"/>
+<rect x="674" y="40" width="190" height="130" rx="12" class="c-red" />
+<rect x="684" y="50" width="24" height="24" rx="12" class="caja" />
+<text x="696" y="67" class="t t-b" text-anchor="middle" >4</text>
+<text x="718" y="67" class="t t-b" text-anchor="start" >De vuelta a Rust</text>
+<text x="688" y="100" class="t t-s" text-anchor="start" >llega un usize:</text>
+<text x="688" y="115" class="t t-s" text-anchor="start" >los bytes contados</text>
+<rect x="412" y="14" width="252" height="20" rx="6" class="caja" style="stroke-dasharray:4 3"/>
+<text x="538" y="28" class="t t-xs k-warm" text-anchor="middle" >frontera: unsafe</text>
+<text x="20" y="214" class="t t-xs t-m" text-anchor="start" >LA MEMORIA QUE C RECORRE (un byte por casilla)</text>
+<rect x="20" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="53.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >r</text>
+<text x="53" y="284" class="t t-xs t-m" text-anchor="middle" >0</text>
+<rect x="91" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="124.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >é₁</text>
+<text x="124" y="284" class="t t-xs t-m" text-anchor="middle" >1</text>
+<rect x="162" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="195.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >é₂</text>
+<text x="195" y="284" class="t t-xs t-m" text-anchor="middle" >2</text>
+<rect x="233" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="266.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >p</text>
+<text x="266" y="284" class="t t-xs t-m" text-anchor="middle" >3</text>
+<rect x="304" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="337.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >l</text>
+<text x="337" y="284" class="t t-xs t-m" text-anchor="middle" >4</text>
+<rect x="375" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="408.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >i</text>
+<text x="408" y="284" class="t t-xs t-m" text-anchor="middle" >5</text>
+<rect x="446" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="479.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >c</text>
+<text x="479" y="284" class="t t-xs t-m" text-anchor="middle" >6</text>
+<rect x="517" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="550.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >a</text>
+<text x="550" y="284" class="t t-xs t-m" text-anchor="middle" >7</text>
+<rect x="588" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="621.0" y="252.0" class="t t-s t-mono" text-anchor="middle" > </text>
+<text x="621" y="284" class="t t-xs t-m" text-anchor="middle" >8</text>
+<rect x="659" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="692.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >9</text>
+<text x="692" y="284" class="t t-xs t-m" text-anchor="middle" >9</text>
+<rect x="730" y="228" width="66" height="40" rx="6" class="caja" />
+<text x="763.0" y="252.0" class="t t-s t-mono" text-anchor="middle" >…</text>
+<text x="763" y="284" class="t t-xs t-m" text-anchor="middle" >10</text>
+<rect x="801" y="228" width="66" height="40" rx="6" class="c-apl" />
+<text x="834.0" y="252.0" class="t t-b t-mono" text-anchor="middle" >\0</text>
+<text x="834" y="284" class="t t-xs t-m" text-anchor="middle" >11</text>
+<text x="20" y="312" class="t t-s" text-anchor="start" >puntero: la dirección de la primera casilla (lo que as_ptr() entrega)</text>
+<text x="838" y="312" class="t t-s k-apl" text-anchor="end" >cero final: aquí para C</text>
+<rect x="20" y="340" width="860" height="80" rx="10" class="caja" />
+<text x="36" y="362" class="t t-s t-m" text-anchor="start" >Un texto de C no guarda su longitud: es un puntero a la primera letra, y la función camina hasta encontrar un byte cero.</text>
+<text x="36" y="380" class="t t-s t-m" text-anchor="start" >Por eso CString::new agrega el cero y rechaza los textos que ya traen uno en el medio (C los vería más cortos).</text>
+<text x="36" y="398" class="t t-s t-m" text-anchor="start" >«é» ocupa dos bytes en UTF-8: Rust y C cuentan 24 bytes para «réplica 9 sin conexión» (22 caracteres).</text>
+</svg></div><figcaption><b>Qué pasa en la llamada a <code>strlen</code>.</b> Cuatro pasos de izquierda a derecha. ① El <code>&amp;str</code> de Rust (<code>"réplica 9…"</code>: bytes más una longitud). ② <code>CString::new</code> copia los bytes y agrega un byte cero al final; falla si ya hay uno adentro. ③ El puntero <code>as_ptr()</code> viaja por la frontera, a la función de C, que camina byte por byte hasta el cero. ④ El número vuelve como <code>usize</code> a Rust. Abajo, un dibujo de la memoria: los bytes del texto y el cero final destacado. La región de la frontera está marcada con la palabra <code>unsafe</code>.</figcaption></figure><div class="prose"><p>Con este programa el ejemplo <code>cap11_ffi</code> imprime, entre otras cosas, que Rust y C dicen lo mismo para el texto ASCII (<i>American Standard Code for Information Interchange</i>, el código de 128 caracteres sin tildes; 71 bytes) y para uno con tilde (24 bytes: la «é» y la «ó» ocupan dos). Y que un texto con un cero en medio falla de forma limpia en Rust (<code>nul byte found in provided data at position: 5</code>) en lugar de llegar a C y acortarse sin avisar. Ese <code>largo_en_c</code> es una abstracción segura en miniatura, exactamente como la del apartado anterior.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Llama a C desde Rust</h3></div><p>Desde la raíz del proyecto. No necesitas un compilador de C: <code>strlen</code> y <code>abs</code> vienen con el sistema.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap11_ffi</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre el ejemplo y compara «Rust dice» con «C dice» para las dos líneas de texto.</span></li><li><span>Abre <code>examples/cap11_ffi.rs</code> y quita el <code>unsafe</code> de la llamada a <code>strlen</code> (deja solo <code>strlen(texto_c.as_ptr())</code>). Compila.</span></li><li><span>Cambia <code>safe fn abs</code> por <code>fn abs</code> y llama a <code>abs(-503)</code> sin <code>unsafe</code>. Compila.</span></li></ol><p><b>Qué observar:</b> el primer comando imprime <code>Rust dice 71 bytes</code>, <code>C dice    71 bytes</code>, la línea de la «réplica 9» con 22 caracteres y 24 bytes en los dos, <code>abs(-503) = 503</code> y el error del byte cero. Sin <code>unsafe</code>, el compilador responde <code>error[E0133]: call to unsafe function </code>strlen<code> is unsafe and requires unsafe block</code>. Y <code>fn abs</code> (sin <code>safe</code>) da el mismo error: dentro de <code>unsafe extern</code>, las funciones son inseguras hasta que se marcan.</p></div><div class="prose"><p>En el sentido contrario, <b>Rust llamado desde C</b>, hay que hacer tres cosas: usar la ABI de C (<code>extern "C"</code>), conservar el nombre de la función en el binario (<code>#[unsafe(no_mangle)]</code>, porque Rust normalmente lo altera) y compilar como biblioteca de C (<code>crate-type = ["cdylib"]</code> para una dinámica o <code>"staticlib"</code> para una estática). Un ejemplo mínimo que cuenta saltos de línea:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">use std::ffi::{CStr, c_char};</span>
+<span class="ln"></span>
+<span class="ln">/// Cuenta los saltos de línea de un texto de C.</span>
+<span class="ln">///</span>
+<span class="ln">/// # Safety</span>
+<span class="ln">///</span>
+<span class="ln">/// `texto` debe ser nulo o apuntar a un texto de C válido, terminado en cero,</span>
+<span class="ln">/// que nadie modifique mientras dura la llamada.</span>
+<span class="ln">#[unsafe(no_mangle)]</span>
+<span class="ln">pub unsafe extern "C" fn contar_lineas(texto: *const c_char) -&gt; usize {</span>
+<span class="ln">    if texto.is_null() {</span>
+<span class="ln">        return 0;</span>
+<span class="ln">    }</span>
+<span class="ln">    // SEGURIDAD: el contrato de `# Safety` obliga al llamador a dar un texto de C</span>
+<span class="ln">    // válido, terminado en cero, y ya comprobamos que no es nulo.</span>
+<span class="ln">    let texto = unsafe { CStr::from_ptr(texto) };</span>
+<span class="ln">    texto.to_bytes().iter().filter(|&amp;&amp;b| b == b'\n').count()</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La función es <code>unsafe extern "C" fn</code>, no una <code>extern "C" fn</code> a secas, por la regla de arriba: desreferencia un puntero que llega de afuera y no puede comprobar que apunte a un texto válido, así que ese contrato lo asume el llamador y queda escrito en <code># Safety</code>. C y Python no verifican nada de esto: es su responsabilidad entregar un texto bien formado.</p><p>Y el programa en C que la usa (se muestra como texto: es la forma, no un ejemplo que corra en el proyecto):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">#include &lt;stdio.h&gt;</span>
+<span class="ln">#include &lt;stddef.h&gt;</span>
+<span class="ln"></span>
+<span class="ln">size_t contar_lineas(const char *texto);   // la declaración: dónde está lo que existe en Rust</span>
+<span class="ln"></span>
+<span class="ln">int main(void) {</span>
+<span class="ln">    printf("%zu\n", contar_lineas("a\nb\nc\n"));   // imprime 3</span>
+<span class="ln">    return 0;</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Para el ejemplo de C: <code>#include</code> trae las declaraciones de la biblioteca estándar, <code>size_t</code> es el entero sin signo de antes, la línea con <code>contar_lineas</code> le dice al compilador de C que esa función existe en otro archivo (la biblioteca de Rust), y <code>printf</code> imprime con <code>%zu</code> para un <code>size_t</code>. Dos precauciones: un <b>pánico no debe cruzar la frontera</b> (desde Rust 1.81, uno que intente salir de una función <code>extern "C"</code> aborta el programa), y el archivo de cabecera de C se escribe a mano o con la herramienta <code>cbindgen</code>.</p><p>Una biblioteca así la puede cargar cualquier lenguaje con FFI, no solo C. Python lo hace con el módulo <code>ctypes</code> de su biblioteca estándar, sin instalar nada:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import ctypes</span>
+<span class="ln">d = ctypes.CDLL("./libcontar.so")          # .dll en Windows, .dylib en macOS</span>
+<span class="ln">d.contar_lineas.argtypes = [ctypes.c_char_p]</span>
+<span class="ln">d.contar_lineas.restype = ctypes.c_size_t</span>
+<span class="ln">print(d.contar_lineas(b"a\nb\nc\n"))       # 3</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="11-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:740px" role="img" aria-label="Flujo de una llamada de Python a la función contar_lineas de Rust con ctypes. Tres participantes con su línea de vida: el programa de Python, el módulo ctypes y la función contar_lineas de la biblioteca de Rust. Uno: Python carga la biblioteca con ctypes.CDLL. Dos: declara los tipos, argtypes con c_char_p y restype con c_size_t. Tres: llama a contar_lineas con el texto a, b, c, cada uno seguido de un salto de línea. Cuatro: ctypes pasa a Rust un puntero al primer byte del texto. Cinco: Rust cuenta los saltos de línea y obtiene 3. Seis: el 3 vuelve a Python como un entero. A la derecha, las tres fases: preparar, cruzar la frontera y volver. Si Python declara mal los tipos, nadie lo detecta y Rust recibe datos sin sentido.">
+<defs>
+<marker id="f11d7-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d7-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f11d7-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f11d7-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="20" y="14" width="180" height="52" rx="10" class="c-fis" />
+<text x="110" y="36" class="t t-b" text-anchor="middle" >Python</text>
+<text x="110" y="54" class="t t-xs t-mono" text-anchor="middle" >tu programa</text>
+<rect x="250" y="14" width="180" height="52" rx="10" class="c-tra" />
+<text x="340" y="36" class="t t-b" text-anchor="middle" >ctypes</text>
+<text x="340" y="54" class="t t-xs t-mono" text-anchor="middle" >módulo estándar</text>
+<rect x="480" y="14" width="180" height="52" rx="10" class="c-red" />
+<text x="570" y="36" class="t t-b" text-anchor="middle" >contar_lineas</text>
+<text x="570" y="54" class="t t-xs t-mono" text-anchor="middle" >la biblioteca de Rust</text>
+<path d="M110 66V400" class="vida"/>
+<path d="M340 66V400" class="vida"/>
+<path d="M570 66V400" class="vida"/>
+<text x="120" y="96" class="t t-s" text-anchor="start" >① CDLL("./libcontar.so")</text>
+<path d="M112 106L338 106" class="ln s-fis" marker-end="url(#f11d7-a)" style="stroke-width:2" fill="none"/>
+<text x="120" y="138" class="t t-s" text-anchor="start" >② argtypes: c_char_p</text>
+<text x="120" y="153" class="t t-s t-m" text-anchor="start" >restype: c_size_t</text>
+<path d="M112 162L338 162" class="ln s-fis" marker-end="url(#f11d7-a)" style="stroke-width:2" fill="none"/>
+<text x="120" y="194" class="t t-s" text-anchor="start" >③ contar_lineas(b"a\nb\nc\n")</text>
+<path d="M112 204L338 204" class="ln s-fis" marker-end="url(#f11d7-a)" style="stroke-width:2" fill="none"/>
+<text x="350" y="236" class="t t-s" text-anchor="start" >④ puntero al primer</text>
+<text x="350" y="251" class="t t-s t-m" text-anchor="start" >byte del texto</text>
+<path d="M342 260L568 260" class="ln s-fis" marker-end="url(#f11d7-w)" style="stroke-width:2" fill="none"/>
+<rect x="470" y="280" width="200" height="44" rx="8" class="c-fis" />
+<text x="570" y="299" class="t t-s t-b" text-anchor="middle" >⑤ cuenta los saltos</text>
+<text x="570" y="315" class="t t-s t-mono" text-anchor="middle" >de línea: 3</text>
+<text x="130" y="350" class="t t-s" text-anchor="start" >⑥ vuelve 3, como entero de Python</text>
+<path d="M568 360L112 360" class="ln s-enl" marker-end="url(#f11d7-g)" style="stroke-width:2" stroke-dasharray="6 4" fill="none"/>
+<path d="M700 90V172" class="ln s-fis" style="stroke-width:3"/>
+<text x="712" y="126" class="t t-xs t-b" text-anchor="start" >PREPARAR</text>
+<text x="712" y="140" class="t t-xs t-m" text-anchor="start" >cargar y declarar</text>
+<text x="712" y="153" class="t t-xs t-m" text-anchor="start" >los tipos</text>
+<path d="M700 190V330" class="ln s-fis" style="stroke-width:3"/>
+<text x="712" y="244" class="t t-xs t-b k-warm" text-anchor="start" >CRUZAR LA FRONTERA</text>
+<text x="712" y="258" class="t t-xs t-m" text-anchor="start" >la función es unsafe:</text>
+<text x="712" y="271" class="t t-xs t-m" text-anchor="start" >Python debe cumplir</text>
+<text x="712" y="284" class="t t-xs t-m" text-anchor="start" >lo que dice # Safety</text>
+<path d="M700 338V372" class="ln s-fis" style="stroke-width:3"/>
+<text x="712" y="352" class="t t-xs t-b" text-anchor="start" >VOLVER</text>
+<text x="712" y="365" class="t t-xs t-m" text-anchor="start" >el resultado</text>
+<text x="450" y="420" class="t t-s t-b" text-anchor="middle" >Si Python declara mal los tipos, nadie lo detecta: Rust recibiría basura.</text>
+</svg></div><figcaption><b>Python llama a <code>contar_lineas</code>, paso a paso.</b> Tres participantes arriba, cada uno con su línea de vida: el programa de Python, el módulo <code>ctypes</code> y la función <code>contar_lineas</code> de la biblioteca de Rust. Las flechas se leen de arriba hacia abajo, con el tiempo. ① Python carga la biblioteca con <code>ctypes.CDLL</code>. ② Declara los tipos: <code>argtypes</code> (el argumento es un <code>c_char_p</code>, un texto de C) y <code>restype</code> (el resultado es un <code>c_size_t</code>). ③ Llama a <code>contar_lineas(b"a\nb\nc\n")</code>. ④ <code>ctypes</code> pasa a Rust un puntero al primer byte del texto: ahí se cruza la frontera. ⑤ Rust cuenta los saltos de línea y obtiene 3. ⑥ El 3 vuelve a Python como un entero. A la derecha, las tres fases: preparar, cruzar la frontera y volver. Si Python declara mal los tipos, nadie lo detecta: Rust recibiría basura.</figcaption></figure><figure class="fig fig-arquitectura" id="11-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:740px" role="img" aria-label="Rust, C y Python en un mismo programa. A la izquierda, programas de otros lenguajes: C con su archivo de cabecera y Python con ctypes. En el centro, la frontera: la ABI de C, con extern C, no_mangle y punteros crudos. A la derecha, la biblioteca de Rust compilada como cdylib, con la función pub unsafe extern C contar_lineas, que documenta su contrato en una sección Safety, y el interior en Rust seguro. Más abajo, Python con PyO3 importa un módulo de Rust como si fuera propio, sin punteros a la vista. Abajo del todo, el sentido contrario: Rust llama a strlen de la biblioteca de C con unsafe extern C.">
+<defs>
+<marker id="f11d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f11d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f11d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f11d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="30" y="26" class="t t-xs t-m" text-anchor="start" >OTROS LENGUAJES</text>
+<text x="350" y="26" class="t t-xs t-m" text-anchor="start" >LA FRONTERA (ABI DE C)</text>
+<text x="660" y="26" class="t t-xs t-m" text-anchor="start" >RUST</text>
+<rect x="20" y="40" width="230" height="56" rx="8" class="c-fis" />
+<text x="135.0" y="64.5" class="t t-s" text-anchor="middle" >Programa en C</text>
+<text x="135.0" y="79.5" class="t t-s" text-anchor="middle" >#include «contar.h»</text>
+<rect x="20" y="108" width="230" height="56" rx="8" class="c-apl" />
+<text x="135.0" y="132.5" class="t t-s" text-anchor="middle" >Python con ctypes</text>
+<text x="135.0" y="147.5" class="t t-s" text-anchor="middle" >CDLL('./libcontar.so')</text>
+<rect x="330" y="40" width="240" height="124" rx="10" class="caja" style="stroke-width:2;stroke-dasharray:6 4"/>
+<text x="450" y="66" class="t t-s t-mono" text-anchor="middle" >extern "C"</text>
+<text x="450" y="88" class="t t-s t-mono" text-anchor="middle" >#[unsafe(no_mangle)]</text>
+<text x="450" y="110" class="t t-s t-mono" text-anchor="middle" >punteros crudos y c_char</text>
+<text x="450" y="132" class="t t-s t-mono" text-anchor="middle" >sin comprobación</text>
+<rect x="650" y="40" width="230" height="124" rx="10" class="c-red" />
+<text x="665" y="62" class="t t-b k-red" text-anchor="start" >libcontar (cdylib)</text>
+<text x="665" y="84" class="t t-xs t-mono" text-anchor="start" >pub unsafe extern "C" fn</text>
+<text x="665" y="99" class="t t-xs t-mono" text-anchor="start" >  contar_lineas (# Safety)</text>
+<text x="665" y="114" class="t t-xs t-mono" text-anchor="start" >  → analizador::analizar(…)</text>
+<text x="665" y="129" class="t t-xs t-mono" text-anchor="start" >interior en Rust seguro</text>
+<path d="M250 68L328 68" class="ln s-fis" marker-end="url(#f11d4-w)" style="stroke-width:2" fill="none"/>
+<path d="M570 68L648 68" class="ln s-fis" marker-end="url(#f11d4-w)" style="stroke-width:2" fill="none"/>
+<path d="M250 136L328 136" class="ln s-fis" marker-end="url(#f11d4-w)" style="stroke-width:2" fill="none"/>
+<path d="M570 136L648 136" class="ln s-fis" marker-end="url(#f11d4-w)" style="stroke-width:2" fill="none"/>
+<text x="30" y="204" class="t t-xs t-m" text-anchor="start" >OTRO CAMINO: PyO3 ESCONDE LA FRONTERA</text>
+<rect x="20" y="218" width="230" height="62" rx="8" class="c-apl" />
+<text x="135.0" y="245.5" class="t t-s" text-anchor="middle" >Python</text>
+<text x="135.0" y="260.5" class="t t-s" text-anchor="middle" >import analizador_py</text>
+<rect x="330" y="218" width="240" height="62" rx="10" class="caja" />
+<text x="450" y="242" class="t t-xs t-mono" text-anchor="middle" >#[pyfunction], #[pyclass],</text>
+<text x="450" y="258" class="t t-xs t-mono" text-anchor="middle" >#[pymodule]: macros que</text>
+<text x="450" y="272" class="t t-xs t-mono" text-anchor="middle" >escriben el enlace</text>
+<rect x="650" y="218" width="230" height="62" rx="8" class="c-red" />
+<text x="765.0" y="245.5" class="t t-s" text-anchor="middle" >Módulo de Rust</text>
+<text x="765.0" y="260.5" class="t t-s" text-anchor="middle" >analizar_archivo(ruta)</text>
+<path d="M250 249L328 249" class="ln s-enl" marker-end="url(#f11d4-g)" style="stroke-width:2" fill="none"/>
+<path d="M570 249L648 249" class="ln s-enl" marker-end="url(#f11d4-g)" style="stroke-width:2" fill="none"/>
+<text x="450" y="304" class="t t-s t-m" text-anchor="middle" >Python recibe objetos y excepciones de Python, no punteros. Se compila con maturin.</text>
+<text x="30" y="340" class="t t-xs t-m" text-anchor="start" >EL SENTIDO CONTRARIO: RUST LLAMA A C</text>
+<rect x="20" y="354" width="230" height="62" rx="8" class="c-red" />
+<text x="135.0" y="381.5" class="t t-s" text-anchor="middle" >Rust (cap11_ffi)</text>
+<text x="135.0" y="396.5" class="t t-s" text-anchor="middle" >largo_en_c(texto)</text>
+<rect x="330" y="354" width="240" height="62" rx="10" class="caja" style="stroke-width:2;stroke-dasharray:6 4"/>
+<text x="450" y="380" class="t t-xs t-mono" text-anchor="middle" >unsafe extern "C" { fn strlen(…); }</text>
+<text x="450" y="400" class="t t-xs t-mono" text-anchor="middle" >CString::new(…) y as_ptr()</text>
+<rect x="650" y="354" width="230" height="62" rx="8" class="c-fis" />
+<text x="765.0" y="381.5" class="t t-s" text-anchor="middle" >Biblioteca estándar de C</text>
+<text x="765.0" y="396.5" class="t t-s" text-anchor="middle" >strlen(const char *s)</text>
+<path d="M250 385L328 385" class="ln s-fis" marker-end="url(#f11d4-w)" style="stroke-width:2" fill="none"/>
+<path d="M570 385L648 385" class="ln s-fis" marker-end="url(#f11d4-w)" style="stroke-width:2" fill="none"/>
+<text x="450" y="450" class="t t-s t-m" text-anchor="middle" >Cada cruce de la frontera es una promesa del programador: de ahí el unsafe y las envolturas seguras.</text>
+</svg></div><figcaption><b>Rust, C y Python en un mismo programa.</b> Tres columnas. A la izquierda, programas de otros lenguajes: C (con su archivo de cabecera) y Python con <code>ctypes</code>. En el centro, la frontera: la ABI de C, una caja con los rótulos <code>extern "C"</code>, <code>#[unsafe(no_mangle)]</code> y punteros crudos. A la derecha, la biblioteca de Rust (<code>cdylib</code>): la función <code>pub unsafe extern "C" fn contar_lineas</code>, con su sección <code># Safety</code>, y el análisis en Rust seguro por dentro. Una segunda línea más abajo muestra Python con PyO3: el módulo de Rust que Python importa como si fuera suyo, sin que quien lo usa vea ningún puntero. A la derecha, el sentido contrario: Rust llamando a <code>strlen</code> de la biblioteca de C.</figcaption></figure></section>
+<section><h2>Rust dentro de Python con PyO3: el analizador de registros como módulo de Python</h2><div class="prose"><p><code>ctypes</code> obliga a hablar con punteros y a declarar los tipos a mano. <b>PyO3</b> (<i>PyO3</i>) es un <i>crate</i> que hace la parte difícil: convierte funciones y estructuras de Rust en un <b>módulo de Python</b> que se importa con <code>import</code>, con objetos y excepciones de verdad. Con <b>maturin</b> (la herramienta que compila y empaqueta módulos de PyO3) se instala en un entorno virtual con <code>pip</code>. Gonzalo, que además de Go y Rust tiene a su equipo en Python, puede darles su analizador como módulo, sin copiar el código:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">use pyo3::exceptions::PyOSError;</span>
+<span class="ln">use pyo3::prelude::*;</span>
+<span class="ln"></span>
+<span class="ln">/// Lo que Python ve: un objeto con los números del resumen.</span>
+<span class="ln">#[pyclass(get_all)]</span>
+<span class="ln">struct Resumen {</span>
+<span class="ln">    lineas: usize,</span>
+<span class="ln">    peticiones: usize,</span>
+<span class="ln">    errores_5xx: usize,</span>
+<span class="ln">    promedio_ms: f64,</span>
+<span class="ln">    mas_lenta_ms: u32,</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">/// Lee un archivo de registros y devuelve su resumen.</span>
+<span class="ln">#[pyfunction]</span>
+<span class="ln">fn analizar_archivo(ruta: &amp;str) -&gt; PyResult&lt;Resumen&gt; {</span>
+<span class="ln">    let texto = std::fs::read_to_string(ruta).map_err(|e| PyOSError::new_err(e.to_string()))?;</span>
+<span class="ln">    let r = analizador::analizar(&amp;texto);</span>
+<span class="ln">    Ok(Resumen {</span>
+<span class="ln">        lineas: r.lineas,</span>
+<span class="ln">        peticiones: r.peticiones,</span>
+<span class="ln">        errores_5xx: r.estados_5xx,</span>
+<span class="ln">        promedio_ms: r.ms_promedio(),</span>
+<span class="ln">        mas_lenta_ms: r.ms_max,</span>
+<span class="ln">    })</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">#[pymodule]</span>
+<span class="ln">fn analizador_py(m: &amp;Bound&lt;'_, PyModule&gt;) -&gt; PyResult&lt;()&gt; {</span>
+<span class="ln">    m.add_class::&lt;Resumen&gt;()?;</span>
+<span class="ln">    m.add_function(wrap_pyfunction!(analizar_archivo, m)?)?;</span>
+<span class="ln">    Ok(())</span>
+<span class="ln">}</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 33 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Los atributos <code>#[pyclass]</code>, <code>#[pyfunction]</code> y <code>#[pymodule]</code> son <b>macros</b> (el apartado siguiente explica qué son) que escriben el código de enlace con el intérprete de Python. El <code>Cargo.toml</code> del módulo declara <code>crate-type = ["cdylib"]</code>, depende de <code>analizador = { path = ".." }</code> y de <code>pyo3</code> (la versión actual al escribir esto es la 0.30). Y desde Python:</p><p>Desde la carpeta del módulo (una subcarpeta del proyecto, por eso el registro está en <code>../registros/</code>; si no tienes el archivo de la noche del incidente, lo genera <code>cargo run --release --example generar</code> desde la raíz del proyecto):</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install maturin</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>maturin develop --release</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -c "import analizador_py; print(analizador_py.analizar_archivo('../registros/pedidos-2026-11-27.log').errores_5xx)"</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install maturin</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>maturin develop --release</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -c "import analizador_py; print(analizador_py.analizar_archivo('../registros/pedidos-2026-11-27.log').errores_5xx)"</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Debería imprimir <code>14100</code>, las peticiones malas de la noche del incidente. El análisis corre en Rust, sin el intérprete de Python en el camino, y, si hiciera falta, se podría repartir entre núcleos con Rayon (el <a href="https://aaramirez.github.io/rust/09-concurrencia.html" target="_blank" rel="noopener">capítulo 9</a>). Es el modo en que muchas bibliotecas de Python lo hacen: el resto de Python queda igual, y la parte lenta se reescribe en Rust. Aquí el módulo se muestra como texto: es la forma del código, comprobada con <code>cargo check</code>, no un ejemplo del proyecto.</p></div></section>
+<section><h2>Macros: declarativas y procedurales</h2><div class="prose"><p>Has usado macros desde el primer capítulo: <code>println!</code>, <code>vec!</code>, <code>assert!</code> y <code>format!</code> llevan un signo de exclamación porque son macros, no funciones. Una <b>macro</b> (<i>macro</i>) es código que <b>escribe código</b> antes de que el programa se compile: el compilador la expande y compila el resultado. Se usan para lo que una función no puede hacer: recibir un número variable de argumentos (<code>println!</code>), generar muchas implementaciones parecidas o definir una sintaxis nueva. Si vienes de C, el preprocesador (<code>#define</code>) hace algo parecido a ciegas, sustituyendo texto; las macros de Rust trabajan sobre la estructura del código y son <b>higiénicas</b> (una variable que la macro crea no choca con las del llamador). Cómo funcionan por dentro está en <a href="https://aaramirez.github.io/lenguajes-de-programacion/14-objetos-modulos-y-macros.html" target="_blank" rel="noopener">Lenguajes de programación, capítulo 14</a>.</p><p>Hay dos familias.</p><p><b>Las macros declarativas</b> (<code>macro_rules!</code>) funcionan como un <code>match</code> sobre el código: cada brazo tiene un patrón y un resultado. El ejemplo del proyecto, <code>cap11_macros</code>, define <code>linea!</code> para armar líneas del registro sin repetir la hora y el servicio:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">macro_rules! linea {</span>
+<span class="ln">    ($h:literal, $m:literal, $s:literal; $nivel:ident $metodo:ident $ruta:literal $estado:literal, $ms:literal) =&gt; {</span>
+<span class="ln">        format!(</span>
+<span class="ln">            "2026-11-27T{:02}:{:02}:{:02}-05:00 {} pedidos {} {} {} {}ms",</span>
+<span class="ln">            $h, $m, $s, stringify!($nivel), stringify!($metodo), $ruta, $estado, $ms</span>
+<span class="ln">        )</span>
+<span class="ln">    };</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">let l = linea!(19, 40, 2; ERROR POST "/api/v1/pedidos" 503, 2003);</span>
+<span class="ln">// "2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada <code>$nombre:tipo</code> es un fragmento de código que la macro captura (<code>literal</code>, <code>ident</code>, <code>expr</code>…) y <code>stringify!</code> lo convierte en texto. Fíjate en que <code>ERROR</code> y <code>POST</code> no son cadenas ni variables: son <b>identificadores sueltos</b>, y la macro los trata como texto. Con una función eso no se podría escribir. Dentro de una prueba, líneas así ahorran mucha repetición.</p><p><b>Las macros procedurales</b> son otra cosa: una macro procedural es una <b>función de Rust</b> que recibe los <i>tokens</i> del código (las piezas de la sintaxis) y devuelve otros. Se escriben en un crate especial (<code>proc-macro = true</code>) y, por lo general, con las bibliotecas <code>syn</code> (para leer el código) y <code>quote</code> (para generarlo). Hay tres tipos:</p><ul><li><b>De derivación</b> (<code>#[derive(Debug)]</code>): reciben una definición de tipo y generan una implementación de un rasgo. <code>thiserror</code>, del capítulo 8, escribe con <code>#[derive(Error)]</code> el <code>Display</code> y el <code>Error</code> que <code>ErrorDeLinea</code> escribe a mano en <code>lib.rs</code>.</li><li><b>De atributo</b> (<code>#[tokio::main]</code>, <code>#[pyfunction]</code>): reciben un elemento y lo reescriben. <code>#[tokio::main]</code> envuelve tu <code>async fn main</code> en la creación del ejecutor y un <code>block_on</code>, como viste en el capítulo 9.</li><li><b>Con forma de función</b> (<code>sql!(…)</code>): se llaman como una macro declarativa, pero por dentro corren código de Rust arbitrario.</li></ul></div><figure class="fig fig-flujo" id="11-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:740px" role="img" aria-label="Qué hace una macro y cuándo. Una línea de tiempo de la compilación, de izquierda a derecha: el código fuente con la macro; la expansión, donde el compilador llama a la macro y reemplaza la llamada por el código que genera; después la comprobación de tipos y de préstamos sobre ese código ya expandido; por último, el programa. Dos carriles: arriba, la macro declarativa, con patrones y plantillas dentro del mismo archivo; abajo, la procedural, una función en su propio crate que recibe y devuelve tokens. Todo ocurre antes de ejecutar nada.">
+<defs>
+<marker id="f11d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f11d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f11d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f11d5-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="30" width="200" height="70" rx="10" class="c-red" />
+<text x="32" y="52" class="t t-b" text-anchor="start" >1 · Código fuente</text>
+<text x="32" y="72" class="t t-s" text-anchor="start" >con la llamada a la macro</text>
+<rect x="240" y="30" width="200" height="70" rx="10" class="c-red" />
+<text x="252" y="52" class="t t-b" text-anchor="start" >2 · Expansión</text>
+<text x="252" y="72" class="t t-s" text-anchor="start" >el compilador llama a la macro</text>
+<text x="252" y="87" class="t t-s" text-anchor="start" >y pone su resultado en su lugar</text>
+<rect x="460" y="30" width="200" height="70" rx="10" class="c-enl" />
+<text x="472" y="52" class="t t-b" text-anchor="start" >3 · Tipos y préstamos</text>
+<text x="472" y="72" class="t t-s" text-anchor="start" >se comprueba el código</text>
+<text x="472" y="87" class="t t-s" text-anchor="start" >ya expandido</text>
+<rect x="680" y="30" width="200" height="70" rx="10" class="c-red" />
+<text x="692" y="52" class="t t-b" text-anchor="start" >4 · Programa</text>
+<text x="692" y="72" class="t t-s" text-anchor="start" >recién ahora se ejecuta</text>
+<text x="692" y="87" class="t t-s" text-anchor="start" >algo</text>
+<path d="M220 65L240 65" class="ln s-red" marker-end="url(#f11d5-b)" style="stroke-width:2" fill="none"/>
+<path d="M440 65L460 65" class="ln s-red" marker-end="url(#f11d5-b)" style="stroke-width:2" fill="none"/>
+<path d="M660 65L680 65" class="ln s-red" marker-end="url(#f11d5-b)" style="stroke-width:2" fill="none"/>
+<text x="450" y="124" class="t t-xs t-m" text-anchor="middle" >ANTES DE EJECUTAR NADA: LAS MACROS SON CÓDIGO QUE ESCRIBE CÓDIGO</text>
+<rect x="20" y="146" width="860" height="100" rx="10" class="caja" />
+<text x="36" y="168" class="t t-b k-fis" text-anchor="start" >DECLARATIVA  macro_rules!</text>
+<rect x="36" y="180" width="260" height="52" rx="8" class="caja" />
+<text x="166.0" y="202.5" class="t t-xs t-mono" text-anchor="middle" >linea!(19, 40, 2; ERROR POST</text>
+<text x="166.0" y="217.5" class="t t-xs t-mono" text-anchor="middle" >"/api/v1/pedidos" 503, 2003)</text>
+<path d="M296 206L360 206" class="ln s-fis" marker-end="url(#f11d5-w)" style="stroke-width:2" fill="none"/>
+<rect x="360" y="180" width="150" height="52" rx="8" class="c-fis" />
+<text x="435.0" y="202.5" class="t t-xs" text-anchor="middle" >patrón calza:</text>
+<text x="435.0" y="217.5" class="t t-xs" text-anchor="middle" >$h, $m, $s, $nivel…</text>
+<path d="M510 206L574 206" class="ln s-fis" marker-end="url(#f11d5-w)" style="stroke-width:2" fill="none"/>
+<rect x="574" y="180" width="290" height="52" rx="8" class="caja" />
+<text x="719.0" y="202.5" class="t t-xs t-mono" text-anchor="middle" >format!("2026-11-27T{:02}:{:02}…",</text>
+<text x="719.0" y="217.5" class="t t-xs t-mono" text-anchor="middle" >19, 40, 2, "ERROR", …)</text>
+<rect x="20" y="262" width="860" height="112" rx="10" class="caja" />
+<text x="36" y="284" class="t t-b k-red" text-anchor="start" >PROCEDURAL  (derive, atributo o con forma de función)</text>
+<rect x="36" y="296" width="260" height="62" rx="8" class="caja" />
+<text x="166.0" y="323.5" class="t t-xs t-mono" text-anchor="middle" >#[derive(Error)]</text>
+<text x="166.0" y="338.5" class="t t-xs t-mono" text-anchor="middle" >enum ErrorDeLinea { … }</text>
+<path d="M296 327L360 327" class="ln s-red" marker-end="url(#f11d5-b)" style="stroke-width:2" fill="none"/>
+<rect x="360" y="296" width="150" height="62" rx="8" class="c-red" />
+<text x="435.0" y="316.0" class="t t-xs" text-anchor="middle" >función de Rust en</text>
+<text x="435.0" y="331.0" class="t t-xs" text-anchor="middle" >su propio crate</text>
+<text x="435.0" y="346.0" class="t t-xs" text-anchor="middle" >(syn y quote)</text>
+<path d="M510 327L574 327" class="ln s-red" marker-end="url(#f11d5-b)" style="stroke-width:2" fill="none"/>
+<rect x="574" y="296" width="290" height="62" rx="8" class="caja" />
+<text x="719.0" y="323.5" class="t t-xs t-mono" text-anchor="middle" >impl Display for ErrorDeLinea { … }</text>
+<text x="719.0" y="338.5" class="t t-xs t-mono" text-anchor="middle" >impl Error for ErrorDeLinea { … }</text>
+</svg></div><figcaption><b>Qué hace una macro, y cuándo.</b> Una línea de tiempo de la compilación, de izquierda a derecha: el código fuente con la macro (<code>linea!(19, 40, 2; …)</code> o <code>#[derive(Error)]</code>); la <b>expansión</b>, donde el compilador llama a la macro y reemplaza la llamada por el código que genera; después la comprobación de tipos y de préstamos sobre ese código ya expandido; por último, el programa. Dos carriles: arriba, la macro declarativa (patrones y plantillas dentro del mismo archivo); abajo, la procedural (una función en su propio crate, que recibe y devuelve tokens). Una nota dice que todo esto ocurre antes de ejecutar nada.</figcaption></figure><div class="prose"><p>La comprobación es lo importante: la macro expande <b>antes</b> de que el compilador revise tipos y préstamos. Código generado por una macro que rompe una regla sale como un error de compilación, igual que si lo hubieras escrito tú. Eso sí, los errores dentro de una macro pueden ser difíciles de leer, así que conviene usarlas con moderación: primero una función, luego un genérico (capítulo 7) y la macro como último recurso.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Mira en qué se convierte una macro</h3></div><p>Abre el <a href="https://play.rust-lang.org/" target="_blank" rel="noopener">Rust Playground</a> (gratuito, sin registro). Pega este programa, que es una versión reducida de <code>examples/cap11_macros.rs</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">macro_rules! linea {</span>
+<span class="ln">    ($h:literal, $m:literal, $s:literal; $nivel:ident $metodo:ident $ruta:literal $estado:literal, $ms:literal) =&gt; {</span>
+<span class="ln">        format!(</span>
+<span class="ln">            "2026-11-27T{:02}:{:02}:{:02}-05:00 {} pedidos {} {} {} {}ms",</span>
+<span class="ln">            $h, $m, $s, stringify!($nivel), stringify!($metodo), $ruta, $estado, $ms</span>
+<span class="ln">        )</span>
+<span class="ln">    };</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">fn main() {</span>
+<span class="ln">    println!("{}", linea!(19, 40, 2; ERROR POST "/api/v1/pedidos" 503, 2003));</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps"><li><span>Pulsa <i>Run</i> y mira la salida.</span></li><li><span>En el menú <i>Tools</i>, elige <i>Expand macros</i>.</span></li><li><span>Quita las comillas de la ruta (<code>POST /api/v1/pedidos 503</code>) y pulsa <i>Run</i>.</span></li></ol><p><b>Qué observar:</b> la salida es la línea del registro, <code>2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms</code>. La expansión muestra la llamada ya convertida en un <code>format!</code> con los argumentos puestos. El cambio del paso 3 da <code>error: no rules expected </code>/`<code>: ningún patrón de </code>macro_rules!<code> calza con lo que escribiste, y el compilador lo dice como cualquier otro error. En tu computador, </code>cargo run --example cap11_macros<code> imprime tres líneas armadas, </code>macro contar!: 3 líneas armadas<code> y el resumen (</code>promedio      1348.3 ms`).</p></div></section>
+<section><h2>Cuándo elegir Rust y cuándo Go, C++ u otro lenguaje</h2><div class="prose"><p>Rust no es mejor que los demás: es una buena respuesta a <b>ciertos</b> problemas, a un costo. El costo es real: una curva de aprendizaje de semanas o meses (ownership, lifetimes, el verificador de préstamos), compilaciones más lentas que las de Go, y un ecosistema más joven que el de C++, Java o Python en algunas áreas. A cambio, entrega tres cosas que pocos lenguajes dan juntas: <b>velocidad de lenguaje de sistemas, sin recolector de basura y sin errores de memoria</b> en el código seguro.</p><p>Por eso Rust gana terreno en tres lugares: los <b>sistemas</b> donde C y C++ dominaban (el soporte inicial de Rust en el núcleo de Linux llegó en la versión 6.1, de diciembre de 2022), los <b>componentes que corren dentro de otro programa</b> (un módulo de Python, una pieza de WebAssembly del <a href="https://aaramirez.github.io/rust/10-webassembly.html" target="_blank" rel="noopener">capítulo 10</a>) y las herramientas donde importan el rendimiento y la fiabilidad. La comparación con el lenguaje hermano de este curso es la que más se pregunta, y coincide con la de <a href="https://aaramirez.github.io/go/10-donde-brilla.html" target="_blank" rel="noopener">Go, capítulo 10</a>:</p><div class="tbl"><table><thead><tr><th></th><th>Rust</th><th>Go</th></tr></thead><tbody><tr><td>Memoria</td><td>sin recolector: el dueño libera</td><td>con recolector de basura (pausas muy breves, pero hay)</td></tr><tr><td>Errores de memoria</td><td>no pueden ocurrir en código seguro</td><td>no hay <code>free</code> ni aritmética de punteros; las carreras de datos sí son posibles</td></tr><tr><td>Concurrencia</td><td>hilos, canales, <code>async</code>; el compilador impide las carreras de datos</td><td>goroutines y canales; el detector de carreras las encuentra en pruebas</td></tr><tr><td>Aprender</td><td>curva empinada</td><td>curva suave: un lenguaje pequeño</td></tr><tr><td>Compilar</td><td>más lento</td><td>muy rápido</td></tr><tr><td>Brilla en</td><td>sistemas, embebidos, WebAssembly, bibliotecas para otros lenguajes</td><td>servicios de red, herramientas de línea de comandos, infraestructura</td></tr></tbody></table></div><p>No es una pelea: el curso de Go dice, para el mismo caso, que cuando hace falta «control total de la memoria» o «latencias que no admiten ninguna pausa» se usa C, C++ o Rust, y este capítulo dice lo que Go dice del suyo: para un servicio de red con mucha concurrencia, un equipo que necesita producir pronto y un despliegue de un solo binario, Go es una elección excelente. Y <b>C++</b> sigue siendo la respuesta cuando hay una base de código enorme que reescribir sería caro, o un motor de juegos o una biblioteca gráfica que ya está en C++. <b>Python</b> y <b>R</b> siguen siendo el terreno de la ciencia de datos; <b>TypeScript</b>, el de las interfaces web.</p><p>Una verdad incómoda, para el caso de Gonzalo: <b>su analizador no necesitaba Rust</b>. Leer 12 MB de registros lo hace igual de bien un programa en Go o en Python, y se escribe más rápido. Rust gana cuando los registros son terabytes y cada milisegundo cuesta, cuando el analizador corre en un dispositivo pequeño, cuando hay que ofrecerlo a otros lenguajes como módulo (como con PyO3), o cuando va dentro del navegador (WebAssembly). Eligió Rust porque la meta de este curso era enseñar justo lo que el lenguaje aporta.</p></div><figure class="fig fig-esquema" id="11-diagrama-7"><div class="lienzo"><svg viewBox="0 0 900 520" style="min-width:740px" role="img" aria-label="Un árbol para elegir lenguaje. Primera pregunta: si las pausas de un recolector son inaceptables o la memoria es muy limitada, la respuesta es Rust, o C o C++ si hay código heredado. Si no, segunda pregunta: si es un servicio de red, una herramienta de línea de comandos o infraestructura, la respuesta es Go, o Rust si manda el rendimiento. Si no, tercera pregunta: si es ciencia de datos o aprendizaje automático, Python o R. Si no, cuarta pregunta: si es una interfaz o corre en el navegador, TypeScript, con Rust compilado a WebAssembly para las partes pesadas. Una nota final dice que un equipo que ya domina otro lenguaje y un problema que ese lenguaje resuelve bien deben quedarse con él.">
+<defs>
+<marker id="f11d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f11d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f11d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f11d6-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f11d6-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="20" width="430" height="62" rx="10" class="caja" />
+<text x="34" y="46" class="t t-s t-b" text-anchor="start" >¿Las pausas de un recolector son inaceptables, o la</text>
+<text x="34" y="64" class="t t-s t-b" text-anchor="start" >memoria es muy limitada?</text>
+<path d="M450 51L520 51" class="ln s-enl" marker-end="url(#f11d6-g)" style="stroke-width:2" fill="none"/>
+<text x="484" y="44" class="t t-xs k-enl" text-anchor="middle" >sí</text>
+<rect x="520" y="20" width="220" height="62" rx="10" class="c-fis" />
+<text x="534" y="46" class="t t-b" text-anchor="start" >Rust</text>
+<text x="534" y="62" class="t t-xs" text-anchor="start" >(o C / C++ si hay</text>
+<text x="534" y="75" class="t t-xs" text-anchor="start" >código heredado)</text>
+<path d="M235 82L235 120" class="ln s-warm" marker-end="url(#f11d6-w)" style="stroke-width:2" fill="none"/>
+<text x="248" y="106" class="t t-xs k-warm" text-anchor="start" >no</text>
+<rect x="20" y="120" width="430" height="62" rx="10" class="caja" />
+<text x="34" y="146" class="t t-s t-b" text-anchor="start" >¿Es un servicio de red, una herramienta de línea de</text>
+<text x="34" y="164" class="t t-s t-b" text-anchor="start" >comandos o infraestructura?</text>
+<path d="M450 151L520 151" class="ln s-enl" marker-end="url(#f11d6-g)" style="stroke-width:2" fill="none"/>
+<text x="484" y="144" class="t t-xs k-enl" text-anchor="middle" >sí</text>
+<rect x="520" y="120" width="220" height="62" rx="10" class="c-enl" />
+<text x="534" y="146" class="t t-b" text-anchor="start" >Go</text>
+<text x="534" y="162" class="t t-xs" text-anchor="start" >(o Rust si manda</text>
+<text x="534" y="175" class="t t-xs" text-anchor="start" >el rendimiento)</text>
+<path d="M235 182L235 220" class="ln s-warm" marker-end="url(#f11d6-w)" style="stroke-width:2" fill="none"/>
+<text x="248" y="206" class="t t-xs k-warm" text-anchor="start" >no</text>
+<rect x="20" y="220" width="430" height="62" rx="10" class="caja" />
+<text x="34" y="246" class="t t-s t-b" text-anchor="start" >¿Es ciencia de datos o aprendizaje automático?</text>
+<text x="34" y="264" class="t t-s t-b" text-anchor="start" ></text>
+<path d="M450 251L520 251" class="ln s-enl" marker-end="url(#f11d6-g)" style="stroke-width:2" fill="none"/>
+<text x="484" y="244" class="t t-xs k-enl" text-anchor="middle" >sí</text>
+<rect x="520" y="220" width="220" height="62" rx="10" class="c-tra" />
+<text x="534" y="246" class="t t-b" text-anchor="start" >Python o R</text>
+<text x="534" y="262" class="t t-xs" text-anchor="start" >las bibliotecas</text>
+<text x="534" y="275" class="t t-xs" text-anchor="start" >viven ahí</text>
+<path d="M235 282L235 320" class="ln s-warm" marker-end="url(#f11d6-w)" style="stroke-width:2" fill="none"/>
+<text x="248" y="306" class="t t-xs k-warm" text-anchor="start" >no</text>
+<rect x="20" y="320" width="430" height="62" rx="10" class="caja" />
+<text x="34" y="346" class="t t-s t-b" text-anchor="start" >¿Es una interfaz de usuario, o corre en el navegador?</text>
+<text x="34" y="364" class="t t-s t-b" text-anchor="start" ></text>
+<path d="M450 351L520 351" class="ln s-enl" marker-end="url(#f11d6-g)" style="stroke-width:2" fill="none"/>
+<text x="484" y="344" class="t t-xs k-enl" text-anchor="middle" >sí</text>
+<rect x="520" y="320" width="220" height="62" rx="10" class="c-red" />
+<text x="534" y="346" class="t t-b" text-anchor="start" >TypeScript</text>
+<text x="534" y="362" class="t t-xs" text-anchor="start" >+ Rust → Wasm para</text>
+<text x="534" y="375" class="t t-xs" text-anchor="start" >las partes pesadas</text>
+<path d="M235 382L235 420" class="ln s-warm" marker-end="url(#f11d6-w)" style="stroke-width:2" fill="none"/>
+<text x="248" y="406" class="t t-xs k-warm" text-anchor="start" >no</text>
+<rect x="20" y="420" width="720" height="86" rx="10" class="caja" />
+<text x="34" y="444" class="t t-s" text-anchor="start" >Si ninguna aplica, o ya hay un equipo que domina otro lenguaje y un problema</text>
+<text x="34" y="462" class="t t-s" text-anchor="start" >que ese lenguaje resuelve bien: quédate con él. Cambiar por moda cuesta más</text>
+<text x="34" y="480" class="t t-s" text-anchor="start" >de lo que ahorra. Es la misma advertencia del curso de Go.</text>
+<rect x="760" y="20" width="120" height="486" rx="10" class="caja" />
+<text x="820" y="44" class="t t-b" text-anchor="middle" >Además</text>
+<text x="820" y="70" class="t t-xs" text-anchor="middle" >Rust cuesta:</text>
+<text x="820" y="85" class="t t-xs" text-anchor="middle" >curva de</text>
+<text x="820" y="100" class="t t-xs" text-anchor="middle" >aprendizaje de</text>
+<text x="820" y="115" class="t t-xs" text-anchor="middle" >semanas o</text>
+<text x="820" y="130" class="t t-xs" text-anchor="middle" >meses y</text>
+<text x="820" y="145" class="t t-xs" text-anchor="middle" >compilación</text>
+<text x="820" y="160" class="t t-xs" text-anchor="middle" >más lenta.</text>
+<text x="820" y="175" class="t t-xs" text-anchor="middle" ></text>
+<text x="820" y="190" class="t t-xs" text-anchor="middle" >Rust da:</text>
+<text x="820" y="205" class="t t-xs" text-anchor="middle" >sin recolector,</text>
+<text x="820" y="220" class="t t-xs" text-anchor="middle" >sin errores de</text>
+<text x="820" y="235" class="t t-xs" text-anchor="middle" >memoria en</text>
+<text x="820" y="250" class="t t-xs" text-anchor="middle" >código seguro.</text>
+</svg></div><figcaption><b>Un árbol para elegir lenguaje.</b> Un árbol de preguntas de arriba hacia abajo. «¿Pausas de un recolector inaceptables, o memoria muy limitada?» Sí: Rust (o C o C++ si hay código heredado). No: «¿Es un servicio de red, una herramienta de línea de comandos o infraestructura?» Sí: Go (o Rust si el rendimiento manda). No: «¿Es ciencia de datos o aprendizaje automático?» Sí: Python o R. No: «¿Es una interfaz de usuario o corre en el navegador?» Sí: TypeScript (y Rust compilado a WebAssembly para las partes pesadas). Una nota final: «Un equipo que ya domina otro lenguaje y un problema que ese lenguaje resuelve bien: cambiar cuesta más de lo que ahorra».</figcaption></figure><div class="lab" id="11-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Elige un lenguaje: responde sobre tu proyecto y mira la recomendación con sus razones</h3></div><p class="hint">Responde cinco preguntas sobre un proyecto (el tipo de programa, si aceptas pausas de un recolector, la experiencia del equipo, qué pesa más y cuánto tiempo hay para aprender). El laboratorio puntúa Rust, Go, C++, Python y TypeScript y muestra el orden con las razones de cada punto. Es una guía de conversación, no un oráculo: cambia una respuesta y mira qué se mueve.</p><style>
+[id="11-lab-2"] .r11l2-preg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px}
+[id="11-lab-2"] .r11l2-preg label{display:grid;gap:4px;font:600 .8rem var(--f-display);color:var(--ink)}
+[id="11-lab-2"] .r11l2-preg select{font:500 .85rem var(--f-display);padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);min-height:38px}
+[id="11-lab-2"] .r11l2-caja{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="11-lab-2"] .r11l2-rot{font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:6px}
+[id="11-lab-2"] .r11l2-svg{width:100%;max-width:640px;display:block;height:auto;margin:0 auto;font-family:var(--f-display)}
+[id="11-lab-2"] .r11l2-svg text{fill:var(--ink);font-size:12px}
+[id="11-lab-2"] .r11l2-svg .r11l2-m{fill:var(--muted);font-size:11px}
+[id="11-lab-2"] .r11l2-svg .r11l2-mono{font-family:var(--f-mono)}
+[id="11-lab-2"] .r11l2-top{font:700 1.15rem var(--f-display);color:var(--accent);margin:0 0 4px}
+[id="11-lab-2"] ul.r11l2-lista{margin:4px 0 0;padding-left:1.1em;font:500 .84rem/1.5 var(--f-display)}
+[id="11-lab-2"] ul.r11l2-lista.r11l2-contra li{color:var(--warm)}
+[id="11-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="r11l2-preg">
+  <label>1 · ¿Qué vas a construir?
+    <select id="r11l2-q1" aria-label="Tipo de programa">
+      <option value="servicio">Un servicio de red o una API</option>
+      <option value="cli">Una herramienta de línea de comandos</option>
+      <option value="embebido">Software para un dispositivo pequeño (microcontrolador)</option>
+      <option value="biblioteca">Una biblioteca para usar desde otro lenguaje (Python o JavaScript)</option>
+      <option value="datos">Análisis de datos o aprendizaje automático</option>
+      <option value="web">Una interfaz web o algo que corre en el navegador</option>
+      <option value="motor">Un motor gráfico o un sistema grande que ya existe en C++</option>
+    </select></label>
+  <label>2 · ¿Aceptas pausas de un recolector de basura?
+    <select id="r11l2-q2" aria-label="Pausas del recolector">
+      <option value="si">Sí, no me importan</option>
+      <option value="nose" selected>No lo sé</option>
+      <option value="no">No: la latencia es muy estricta o la memoria muy limitada</option>
+    </select></label>
+  <label>3 · ¿Qué sabe hoy el equipo?
+    <select id="r11l2-q3" aria-label="Experiencia del equipo">
+      <option value="py">Python o JavaScript</option>
+      <option value="go">Go o Java</option>
+      <option value="c">C o C++</option>
+      <option value="rust">Ya programa en Rust</option>
+    </select></label>
+  <label>4 · ¿Qué pesa más?
+    <select id="r11l2-q4" aria-label="Prioridad">
+      <option value="rapido">Salir pronto con algo que funcione</option>
+      <option value="seguro">Rendimiento y seguridad de memoria a largo plazo</option>
+      <option value="heredado">Reutilizar código existente en C o C++</option>
+    </select></label>
+  <label>5 · ¿Cuánto tiempo hay para aprender?
+    <select id="r11l2-q5" aria-label="Tiempo para aprender">
+      <option value="poco">Poco: semanas</option>
+      <option value="medio" selected>Algo: un par de meses</option>
+      <option value="mucho">Mucho: el aprendizaje es parte del plan</option>
+    </select></label>
+</div>
+<div class="r11l2-caja">
+  <span class="r11l2-rot">Puntuación por lenguaje</span>
+  <svg class="r11l2-svg" id="r11l2-svg" viewBox="0 0 640 190" role="img" aria-label="Puntuación de cada lenguaje según tus respuestas"></svg>
+</div>
+<div class="r11l2-caja">
+  <span class="r11l2-rot">La recomendación</span>
+  <p class="r11l2-top" id="r11l2-top"></p>
+  <span class="r11l2-rot" style="margin-top:6px">A favor</span>
+  <ul class="r11l2-lista" id="r11l2-pro"></ul>
+  <span class="r11l2-rot" style="margin-top:8px">En contra, o a vigilar</span>
+  <ul class="r11l2-lista r11l2-contra" id="r11l2-con"></ul>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r11l2-out"></span></div></div></section>
+<section><h2>Prompts para generar Rust de producción</h2><div class="prose"><p>Un <i>prompt</i> (la instrucción escrita que le das a un asistente) bien armado importa, porque los asistentes de <b>IA</b> (inteligencia artificial) escriben Rust que <b>compila</b> con facilidad, y ese es justo el problema: compilar es una barrera baja. El código generado suele llenarse de <code>unwrap()</code> por todas partes, de <code>clone()</code> para callar al verificador de préstamos y, a veces, de <code>unsafe</code> innecesario. El método general para programar con asistentes está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/11-programar-con-ia.html" target="_blank" rel="noopener">Ingeniería de software, capítulo 11</a>; aquí van las cuatro reglas de Rust, que son las del proyecto del curso:</p><ol class="steps"><li><span><b>Los errores se devuelven con <code>Result</code> y con contexto.</b> Funciones que fallan devuelven <code>Result</code>; <code>main</code> también, y usa <code>?</code>. Los errores de una biblioteca son un <code>enum</code> (con <code>thiserror</code>); en las aplicaciones, <code>anyhow</code> con <code>.context("al leer el registro")</code> dice <b>qué</b> se intentaba.</span></li><li><span><b>Nada de <code>unwrap</code> ni <code>expect</code> fuera de las pruebas.</b> Un <code>unwrap</code> es un pánico esperando a ocurrir en producción. Los únicos lugares válidos son las pruebas y los ejemplos que existen justamente para mostrarlo.</span></li><li><span><b><code>unsafe</code> solo encapsulado y justificado.</b> Si el asistente propone <code>unsafe</code>, que lo explique con un <code>// SEGURIDAD:</code> y lo deje dentro de una función segura. Lo más probable es que no haga falta.</span></li><li><span><b>Clippy limpio, formato limpio, pruebas verdes.</b> <code>cargo fmt --check</code>, <code>cargo clippy --all-targets -- -D warnings</code> y <code>cargo test</code> sin avisos.</span></li></ol><p>Un prompt que las incluye:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">Escribe en Rust (edición 2024, Rust 1.85 o más nuevo) una función que lea un archivo de</span>
+<span class="ln">registros y devuelva un `Resumen`, usando la biblioteca `analizador` del proyecto.</span>
+<span class="ln">Reglas:</span>
+<span class="ln">- Devuelve `Result` y propaga con `?`; usa `anyhow` con `.context(...)` en `main`.</span>
+<span class="ln">- Prohibido `unwrap` y `expect` fuera de las pruebas.</span>
+<span class="ln">- Sin `unsafe`. Si crees que hace falta, explica por qué antes de escribirlo.</span>
+<span class="ln">- Sin `clone()` innecesario: prefiere tomar prestado (`&amp;str`, `&amp;[T]`).</span>
+<span class="ln">- Incluye pruebas con `muestra.log` y con `danado.log`.</span>
+<span class="ln">- El código debe pasar `cargo clippy --all-targets -- -D warnings`.</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y una revisión, porque el asistente puede equivocarse con el mismo aplomo con que acierta: <b>corre las tres herramientas</b>, busca a mano las palabras <code>unwrap</code>, <code>expect</code> y <code>unsafe</code> (por ejemplo con <code>grep -rn</code>, un comando que busca texto dentro de los archivos, o con la búsqueda del editor) y lee cada <code>clone()</code> con una pregunta: ¿qué préstamo evita? Si el asistente no sabe justificar un bloque <code>unsafe</code>, no se acepta.</p></div><div class="ml"><b>En la práctica</b><p>La biblioteca estándar de Rust usa exactamente esta técnica. Si abres la documentación de <code>split_at_mut</code> en <a href="https://doc.rust-lang.org/std/primitive.slice.html#method.split_at_mut" target="_blank" rel="noopener">doc.rust-lang.org/std</a> y pulsas el botón <code>source</code>, verás una función con firma segura y, adentro, un bloque <code>unsafe</code> con <code>from_raw_parts_mut</code>, igual que <code>partir_en_dos</code>, y un comentario que explica por qué es correcto. Lo mismo ocurre con <code>Vec</code>, <code>String</code>, <code>Rc</code> y <code>Mutex</code>. Esa es la evidencia de que «encerrar lo inseguro» funciona: millones de programas usan esas funciones sin escribir <code>unsafe</code>, y cuando aparece un fallo, hay un solo lugar donde buscar.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Encerrar lo inseguro en un módulo pequeño con una interfaz segura.</b> <code>unsafe</code> no apaga el compilador: añade cinco permisos (desreferenciar un puntero crudo, llamar a una función <code>unsafe</code>, usar un <code>static mut</code>, implementar un rasgo <code>unsafe</code> y leer un campo de una <code>union</code>) y deja a quien lo escribe la promesa de que no hay comportamiento indefinido. Esa promesa se mantiene pequeña: el bloque <code>unsafe</code> lleva un <code>// SEGURIDAD:</code> que la prueba, y la función que lo envuelve es segura y no se puede usar mal; si no se puede garantizar, se declara <code>unsafe fn</code>. La FFI usa el mismo patrón: <code>unsafe extern "C"</code> declara lo que C tiene y una envoltura segura (<code>CString</code>, comprobaciones) lo esconde; si lo que se ofrece hacia afuera no puede comprobar sus argumentos, la función se declara <code>unsafe extern "C" fn</code>; hacia afuera, <code>extern "C"</code> y <code>#[unsafe(no_mangle)]</code> ofrecen Rust a C, a Python con <code>ctypes</code> o a un módulo de PyO3. Las macros escriben código antes de compilar: declarativas con <code>macro_rules!</code>, procedurales con una función de Rust. Y elegir Rust es elegir sus ventajas (sin recolector, sin errores de memoria) y pagar su curva de aprendizaje: vale la pena donde esas ventajas importan. El curso termina aquí; el analizador de Gonzalo lee el registro de la noche de Black Friday, cuenta las 14.100 peticiones malas, lo hace en paralelo, corre en el navegador y se importa desde Python, y solo hay <code>unsafe</code> en un lugar, pequeño y explicado.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué cinco cosas permite <code>unsafe</code> que el código seguro no permite?</summary><p>Desreferenciar un puntero crudo, llamar a una función <code>unsafe</code> (incluidas las de C), acceder a una variable <code>static mut</code>, implementar un rasgo <code>unsafe</code> y acceder a un campo de una <code>union</code>.</p></details><details><summary>¿Qué sigue verificando el compilador dentro de un bloque <code>unsafe</code>?</summary><p>Todo lo demás: los tipos, el verificador de préstamos y los límites de los arreglos. <code>unsafe</code> no apaga el compilador; solo agrega los cinco permisos.</p></details><details><summary>¿Qué es el comportamiento indefinido y por qué es peor que un error normal?</summary><p>Es romper una regla del lenguaje: desde ahí, cualquier cosa puede pasar (un fallo, un resultado equivocado, una vulnerabilidad), y el compilador optimiza suponiendo que no ocurre, así que el daño aparece lejos de la línea culpable.</p></details><details><summary>¿Qué es una función «no sólida» (<i>unsound</i>)?</summary><p>Una función que dice ser segura (no es <code>unsafe fn</code>) pero que, con algún uso permitido, puede causar comportamiento indefinido. Es el error grave de una abstracción segura mal escrita.</p></details><details><summary>¿Por qué <code>CString::new</code> puede fallar?</summary><p>Porque C termina el texto en el primer byte cero, y si el texto de Rust trae un cero en el medio, C lo vería más corto de lo que es. <code>CString::new</code> agrega el cero final y rechaza los que están en medio.</p></details><details><summary>¿Qué hacen <code>extern "C"</code> y <code>#[unsafe(no_mangle)]</code> en una función de Rust?</summary><p><code>extern "C"</code> la declara con la convención de llamada de C; <code>no_mangle</code> conserva su nombre en el binario (Rust normalmente lo altera) para que C, Python o cualquier otro lenguaje la encuentren.</p></details><details><summary>¿Cuál es la diferencia entre una macro declarativa y una procedural?</summary><p>La declarativa (<code>macro_rules!</code>) se escribe como un <code>match</code> de patrones sobre el código, dentro del mismo crate. La procedural es una función de Rust, en su propio crate, que recibe y devuelve tokens: derivación, atributo o con forma de función.</p></details><details><summary>¿Cuándo eliges Rust y cuándo Go?</summary><p>Rust cuando hay que controlar la memoria sin pausas de recolector, embeber el código en otro lenguaje, llegar al navegador con WebAssembly o garantizar la ausencia de errores de memoria. Go para servicios de red, herramientas de línea de comandos e infraestructura, donde pesan escribir pronto y desplegar un solo binario.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué reglas exactamente rompe un programa que tiene comportamiento indefinido en Rust, y dónde están enumeradas?<small>Pista: busca «behavior considered undefined» en la Referencia de Rust.</small></li><li>¿Qué es <code>MaybeUninit</code> y para qué sirve?<small>Pista: busca «MaybeUninit» en la documentación de <code>std::mem</code>.</small></li><li>¿Qué hace <code>cbindgen</code> y cuándo se prefiere frente a escribir la cabecera de C a mano?<small>Pista: busca «cbindgen» en GitHub.</small></li><li>¿Qué problema resuelve el crate <code>bindgen</code> y en qué se diferencia de <code>cbindgen</code>?<small>Pista: busca «rust-lang bindgen».</small></li><li>¿En qué casos una <code>macro_rules!</code> no es higiénica (por ejemplo con nombres de funciones o de campos) y cómo se evita el choque?<small>Pista: busca «macro_rules hygiene» y «<code>$crate</code>» en la Referencia de Rust.</small></li><li>¿Qué tipos de comportamiento indefinido no detecta Miri, aunque el programa tenga <code>unsafe</code>, y por qué depende de las pruebas que lo ejecuten?<small>Pista: busca «Miri limitations» en el README de rust-lang/miri.</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://doc.rust-lang.org/book/ch20-01-unsafe-rust.html" target="_blank" rel="noopener">El libro de Rust: Rust inseguro <small>las cinco acciones de <code>unsafe</code> y cómo encapsularlas, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/nomicon/" target="_blank" rel="noopener">El Rustonomicon <small>el libro oscuro de <code>unsafe</code>: UB, <code>Send</code> y <code>Sync</code>, la FFI y el manejo de memoria, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/reference/macros-by-example.html" target="_blank" rel="noopener">La referencia de Rust: macros <small>cómo funcionan <code>macro_rules!</code> y las procedurales, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/edition-guide/rust-2024/index.html" target="_blank" rel="noopener">La guía de ediciones: edición 2024 <small><code>unsafe extern</code>, <code>unsafe_op_in_unsafe_fn</code> y <code>static mut</code>, en inglés</small></a><a class="vid" href="https://pyo3.rs/" target="_blank" rel="noopener">PyO3: la guía del usuario <small>módulos de Python escritos en Rust, en inglés</small></a><a class="vid" href="https://www.maturin.rs/" target="_blank" rel="noopener">Maturin <small>compilar y publicar módulos de Rust para Python, en inglés</small></a><a class="vid" href="https://rust-lang.github.io/api-guidelines/" target="_blank" rel="noopener">Rust API Guidelines <small>cómo diseñar una interfaz segura y agradable, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="11-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const E1="error[E0133]: call to unsafe function `std::slice::from_raw_parts_mut` is unsafe and requires unsafe block\n --> src/lib.rs:6:9\n  |\n6 |         slice::from_raw_parts_mut(puntero, medio),\n  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function\n  = note: consult the function's documentation for information on how to avoid undefined behavior\n\n(lo mismo para la segunda llamada y para `puntero.add(medio)`: tres errores E0133)";
+  const E2="error[E0133]: call to unsafe function `std::slice::from_raw_parts_mut` is unsafe and requires unsafe block\n --> src/lib.rs:9:9\n  |\n9 |         slice::from_raw_parts_mut(puntero.add(medio), largo - medio),\n  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function\n\nerror[E0133]: call to unsafe function `std::ptr::mut_ptr::<impl *mut T>::add` is unsafe and requires unsafe block\n  = note: consult the function's documentation for information on how to avoid undefined behavior\n\n(dos errores: la línea 5 ya está dentro del bloque, la 6 no)";
+  const W3="warning[E0133]: call to unsafe function `std::slice::from_raw_parts_mut` is unsafe and requires unsafe block\n  |\n  = note: an unsafe function restricts its caller, but its body is safe by default\n  = note: `#[warn(unsafe_op_in_unsafe_fn)]` (part of `#[warn(rust_2024_compatibility)]`) on by default\n\n(tres avisos, uno por operación peligrosa sin su bloque)";
+  const EC="error[E0133]: call to unsafe function `partir_en_dos` is unsafe and requires unsafe block\n --> src/main.rs:14:18\n  |\n14|     let (a, b) = partir_en_dos(&mut v, 2);\n  |                  ^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function";
+  const L=[
+    'fn partir_en_dos<T>(datos: &mut [T], medio: usize)\n    -> (&mut [T], &mut [T]) {',
+    '    let largo = datos.len();',
+    '    assert!(medio <= largo, "el corte {medio} no cabe");',
+    '    let puntero = datos.as_mut_ptr();',
+    '    (',
+    '        slice::from_raw_parts_mut(puntero, medio),',
+    '        slice::from_raw_parts_mut(puntero.add(medio), largo - medio),',
+    '    )',
+    '}'
+  ];
+  function lineas(donde,firma,conAssert){
+    // índices de las líneas "numeradas" 1..7 del texto: 1 largo, 2 assert, 3 puntero, 4 '(', 5 y 6 llamadas, 7 ')'
+    const num=[null,1,2,3,4,5,6,7];
+    const rango={min:[4,7],medio:[3,7],todo:[1,7],una:[5,5],ninguno:null}[donde];
+    const filas=[];
+    const sig=(firma==='unsafe'?'unsafe ':'')+L[0];
+    filas.push({t:sig,dentro:false,n:0});
+    const cuerpo=[
+      {n:1,t:L[1]},{n:2,t:L[2],assert:true},{n:3,t:L[3]},{n:4,t:L[4]},{n:5,t:L[5]},{n:6,t:L[6]},{n:7,t:L[7]}
+    ];
+    let dentroPrevio=false,auditadas=0,abierto=false,fuera=[];
+    cuerpo.forEach(c=>{
+      if(c.assert&&!conAssert)return;
+      const dentro=!!rango&&c.n>=rango[0]&&c.n<=rango[1];
+      if(dentro&&!abierto){filas.push({t:'    unsafe {',dentro:true,n:-1});abierto=true;}
+      if(!dentro&&abierto){filas.push({t:'    }',dentro:true,n:-1});abierto=false;}
+      filas.push({t:(dentro?'    ':'')+c.t,dentro:dentro,n:c.n});
+      if(dentro)auditadas++;
+    });
+    if(abierto)filas.push({t:'    }',dentro:true,n:-1});
+    filas.push({t:L[8],dentro:false,n:0});
+    return {filas:filas,auditadas:auditadas};
+  }
+  function evaluar(){
+    const donde=$('#r11l1-donde').value,firma=$('#r11l1-firma').value,conAssert=$('#r11l1-assert').checked;
+    const r=lineas(donde,firma,conAssert);
+    const cod=$('#r11l1-cod');cod.textContent='';
+    r.filas.forEach(f=>{
+      const s=document.createElement('span');
+      s.className='r11l1-l'+(f.dentro?' r11l1-in':'');
+      s.textContent=f.t;cod.appendChild(s);
+    });
+    let msg,veredicto,cls,sol,llam,out,lista=[];
+    const errCuerpo=firma!=='fn'?null:(donde==='ninguno'?'E1':(donde==='una'?'E2':null));
+    const sinBloque=(firma==='unsafe'&&(donde==='ninguno'||donde==='una'));
+    if(errCuerpo){
+      msg=errCuerpo==='E1'?E1:E2;veredicto='No compila: falta el bloque unsafe';cls='mal';sol='—';llam='—';
+      out=errCuerpo==='E1'?'Las llamadas a `from_raw_parts_mut` y a `add` son unsafe, y no hay ningún bloque que las cubra. El compilador te lo dice una por una. Ahora prueba a poner el bloque en las líneas 4 a 7.':'Solo la primera llamada está dentro del bloque. Las demás operaciones peligrosas (la segunda llamada y `add`) también necesitan su cobertura: cada operación unsafe debe estar dentro de un bloque.';
+    }else if(firma==='unsafe'){
+      msg=(sinBloque?W3+'\n\n':'(el cuerpo compila sin avisos)\n\n')+EC;
+      veredicto='No compila: quien llama debe escribir unsafe';cls='mal';sol='sí, pero con contrato';llam='el llamador (lo exige el compilador)';
+      out='Al declarar `unsafe fn`, la función pasa su contrato a quien la llama: ahora el llamador tiene que escribir `unsafe { partir_en_dos(…) }` y leer la sección `# Safety` de la documentación. Es la salida honesta cuando la función no puede comprobar por sí misma que el corte es válido; si la función sí puede comprobarlo (con el `assert!`), lo mejor es dejarla segura.'+(sinBloque?' Fíjate además en los avisos: desde la edición 2024, dentro de una `unsafe fn` cada operación peligrosa pide su propio bloque.':'');
+    }else if(conAssert){
+      msg='(sin errores ni avisos)\n\nSalida real de main:\n[9, 2, 8, 4]';veredicto='Compila y es sólida';cls='bien';sol='sí';llam='nadie';
+      out='La función es segura y está bien cerrada: el `assert!` comprueba la única condición que el compilador no ve (`medio <= largo`), y el bloque `unsafe` solo contiene lo que la necesita. '+(donde==='todo'?'Metiste también `len()` y el `assert!` dentro del bloque: compila igual y siguen comprobándose, pero el revisor tiene ahora más código que auditar sin necesidad.':donde==='medio'?'Con `as_mut_ptr` adentro compila igual: crear un puntero crudo es seguro, así que esa línea no necesitaba estar dentro.':'Es el bloque mínimo: cuatro líneas, una promesa, un comentario `// SEGURIDAD:`.');
+    }else{
+      msg='(sin errores ni avisos)\n\nCon `partir_en_dos(&mut v, 99)` en modo depuración, la resta `largo - medio` se desborda y el programa entra en pánico por casualidad. En modo release no hay esa red de seguridad.';
+      veredicto='Compila, pero no es sólida';cls='raro';sol='no';llam='nadie… y debería alguien';
+      out='Sin el `assert!`, la función sigue compilando: el compilador no sabe que `medio` puede ser mayor que el largo. Pero un llamador seguro puede pedir un corte que se sale del arreglo y causar comportamiento indefinido. O se restituye el `assert!`, o la función debe ser `unsafe fn`: esa es la diferencia entre una abstracción segura y una trampa.';
+    }
+    const ve=$('#r11l1-ver');ve.textContent=veredicto;ve.className='r11l1-ver r11l1-'+cls;
+    const pm=$('#r11l1-msg');pm.textContent=msg;pm.className='r11l1-msg'+(cls==='mal'?' r11l1-err':'');
+    $('#r11l1-n').textContent=String(errCuerpo?'—':r.auditadas);
+    $('#r11l1-s').textContent=sol;$('#r11l1-c').textContent=llam;
+    const ul=$('#r11l1-lista');ul.textContent='';
+    ['Tipos, préstamos y límites de los arreglos: dentro del bloque se comprueban igual que fuera.',
+     'Las cinco cosas que solo el bloque permite (aquí, llamar a `from_raw_parts_mut` y a `add`, que son funciones unsafe).',
+     'A tu cargo: que `puntero` sea válido para `largo` elementos, que `medio <= largo` y que los dos trozos no se solapen. Eso lo explica el comentario `// SEGURIDAD:`.'
+    ].forEach(x=>{const li=document.createElement('li');li.textContent=x;ul.appendChild(li);});
+    $('#r11l1-out').textContent=out;
+  }
+  ['#r11l1-donde','#r11l1-firma','#r11l1-assert'].forEach(s=>$(s).addEventListener('change',evaluar));
+  evaluar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="11-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  const LEN=[['R','Rust'],['G','Go'],['C','C++'],['P','Python'],['T','TypeScript']];
+  // Cada respuesta suma puntos a cada lenguaje y puede traer una razón por lenguaje.
+  const Q={
+    q1:{
+      servicio:{s:{R:2,G:4,C:0,P:1,T:2},r:{G:'Go es el terreno de los servicios de red: concurrencia sencilla, un solo binario y red en la biblioteca estándar.',R:'Rust también sirve para servicios (con Tokio), pero pide más tiempo de aprendizaje.',T:'TypeScript con Node es una opción válida si el equipo ya vive en la web.'}},
+      cli:{s:{R:4,G:4,C:1,P:2,T:1},r:{G:'Go compila rápido y entrega un binario sin dependencias: ideal para herramientas.',R:'Rust también entrega un binario sin dependencias y muy rápido.',P:'Python sirve para una herramienta personal, pero se instala con su intérprete.'}},
+      embebido:{s:{R:6,G:-1,C:6,P:-1,T:-2},r:{R:'Sin recolector y sin sistema operativo: Rust y C++ son las opciones naturales.',C:'C y C++ tienen el ecosistema más grande de microcontroladores.',G:'Go necesita un entorno de ejecución con recolector; para microcontroladores existe TinyGo, con límites.'}},
+      biblioteca:{s:{R:4,G:1,C:3,P:0,T:0},r:{R:'Rust compila a una biblioteca que Python o JavaScript cargan (PyO3, Wasm) sin recolector ni intérprete en medio.',C:'C++ tiene una larga historia como lenguaje de bibliotecas, con la memoria a tu cargo.'}},
+      datos:{s:{R:1,G:0,C:1,P:5,T:0},r:{P:'Las bibliotecas de datos y de aprendizaje automático viven en Python y en R.',R:'Rust aparece en el núcleo de algunas herramientas de datos, pero casi nunca como lenguaje de análisis.'}},
+      web:{s:{R:2,G:0,C:1,P:0,T:5},r:{T:'La web es JavaScript y TypeScript; el navegador las corre sin traducir.',R:'Rust compilado a WebAssembly sirve para las partes pesadas (el capítulo 10).'}},
+      motor:{s:{R:2,G:0,C:5,P:0,T:0},r:{C:'Con una base de código grande en C++, cambiar de lenguaje cuesta más que seguir.',R:'Rust puede coexistir con C++ por FFI e ir reemplazando piezas.'}}
+    },
+    q2:{
+      si:{s:{R:0,G:1,C:0,P:1,T:1},r:{G:'Si las pausas no importan, Go y los lenguajes con recolector son más cómodos.'}},
+      nose:{s:{R:0,G:0,C:0,P:0,T:0},r:{}},
+      no:{s:{R:3,G:-1,C:3,P:-2,T:-1},r:{R:'Sin recolector no hay pausas: el dueño libera la memoria al salir de alcance.',C:'C++ tampoco tiene recolector.',G:'El recolector de Go tiene pausas muy breves, pero existen.',P:'Python tiene recolector y un intérprete: no es para latencia estricta.'}}
+    },
+    q3:{
+      py:{s:{R:-1,G:1,C:-2,P:2,T:2},r:{P:'El equipo ya sabe Python o JavaScript: empezarían a producir desde el primer día.',R:'Venir de Python o JavaScript a Rust significa aprender ownership y préstamos: semanas de curva.',C:'C++ pide aprender gestión manual de memoria desde cero.'}},
+      go:{s:{R:0,G:2,C:0,P:0,T:0},r:{G:'Un equipo de Go o Java ya piensa en servicios y concurrencia: Go es el paso más corto.'}},
+      c:{s:{R:1,G:0,C:2,P:0,T:0},r:{C:'El equipo ya domina C o C++.',R:'Quien viene de C entiende por qué Rust pide ownership: la curva es más corta.'}},
+      rust:{s:{R:3,G:0,C:0,P:0,T:0},r:{R:'El equipo ya conoce Rust: la curva de aprendizaje no cuenta.'}}
+    },
+    q4:{
+      rapido:{s:{R:-1,G:2,C:-1,P:2,T:2},r:{G:'Go se aprende en poco tiempo y compila rápido.',P:'Python y TypeScript permiten salir pronto con menos ceremonia.',R:'Rust cuesta más al comienzo: el compilador exige corregir antes de ejecutar.'}},
+      seguro:{s:{R:3,G:1,C:1,P:0,T:0},r:{R:'El compilador de Rust impide los errores de memoria y las carreras de datos en código seguro: el costo se paga una vez y rinde a largo plazo.',G:'Go da seguridad de memoria con recolector, aunque las carreras de datos son posibles.'}},
+      heredado:{s:{R:1,G:0,C:3,P:0,T:0},r:{C:'Reutilizar código en C o C++ es más simple desde C++.',R:'Rust puede llamar a C y ser llamado desde C por FFI, así que se puede ir migrando por piezas.'}}
+    },
+    q5:{
+      poco:{s:{R:-2,G:1,C:-2,P:1,T:1},r:{R:'Con pocas semanas, la curva de Rust (ownership, préstamos, lifetimes) se siente.',C:'C++ también necesita tiempo para dominarse bien.',G:'Go se aprende en poco tiempo: un lenguaje pequeño.'}},
+      medio:{s:{R:0,G:0,C:0,P:0,T:0},r:{}},
+      mucho:{s:{R:1,G:0,C:0,P:0,T:0},r:{R:'Con tiempo para aprender, la curva de Rust se convierte en una inversión.'}}
+    }
+  };
+  const NOMBRE={R:'Rust',G:'Go',C:'C++',P:'Python',T:'TypeScript'};
+  const el=(t,a,x)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(x!=null)e.textContent=x;return e;};
+  function evaluar(){
+    const sel=['q1','q2','q3','q4','q5'].map(q=>Q[q][$('#r11l2-'+q).value]);
+    const sc={R:0,G:0,C:0,P:0,T:0},pro={R:[],G:[],C:[],P:[],T:[]},con={R:[],G:[],C:[],P:[],T:[]};
+    sel.forEach(o=>{
+      for(const k in sc){
+        const d=o.s[k];sc[k]+=d;
+        if(o.r[k]){(d>=0?pro:con)[k].push({d:d,t:o.r[k]});}
+      }
+    });
+    const ord=LEN.map(l=>l[0]).sort((a,b)=>sc[b]-sc[a]);
+    const top=ord[0],seg=ord[1];
+    const svg=$('#r11l2-svg');svg.textContent='';
+    const min=Math.min(0,...Object.values(sc)),max=Math.max(...Object.values(sc),1),x0=100,W=420;
+    const esc=v=>(v-min)/(max-min||1)*W;
+    ord.forEach((k,i)=>{
+      const y=10+i*34;
+      svg.appendChild(el('text',{x:8,y:y+19},NOMBRE[k]));
+      svg.appendChild(el('rect',{x:x0,y:y+3,width:Math.max(3,esc(sc[k])),height:22,rx:5,style:'fill:'+(i===0?'var(--accent)':'var(--accent-soft)')+';stroke:var(--accent)'}));
+      svg.appendChild(el('text',{x:x0+Math.max(3,esc(sc[k]))+8,y:y+19,'class':'r11l2-mono'},String(sc[k])));
+    });
+    $('#r11l2-top').textContent=NOMBRE[top]+(sc[top]-sc[seg]<=1?' (casi empatado con '+NOMBRE[seg]+')':'');
+    const ul=(id,arr,vacio)=>{const u=$(id);u.textContent='';(arr.length?arr:[{t:vacio}]).forEach(x=>{const li=document.createElement('li');li.textContent=x.t;u.appendChild(li);});};
+    ul('#r11l2-pro',pro[top].sort((a,b)=>b.d-a.d).slice(0,4),'Ninguna razón fuerte: tus respuestas no inclinan la balanza.');
+    ul('#r11l2-con',con[top].sort((a,b)=>a.d-b.d).slice(0,3).concat(sc[top]-sc[seg]<=1?[{t:'La segunda opción, '+NOMBRE[seg]+', está a un punto: decide el equipo que va a mantener el código.'}]:[]),'Ninguna advertencia con estas respuestas.');
+    $('#r11l2-out').textContent=(sc[top]-sc[seg]<=1
+      ?'Empate técnico entre '+NOMBRE[top]+' y '+NOMBRE[seg]+': cuando dos opciones puntúan casi igual, pesan más las personas (quién mantendrá el código) que el lenguaje.'
+      :'Con estas respuestas gana '+NOMBRE[top]+' por '+(sc[top]-sc[seg])+' puntos sobre '+NOMBRE[seg]+'. Cambia una respuesta y mira qué se mueve: la elección de un lenguaje casi nunca depende de una sola pregunta.')+' Es una guía de conversación, no un oráculo.';
+  }
+  ['q1','q2','q3','q4','q5'].forEach(q=>$('#r11l2-'+q).addEventListener('change',evaluar));
+  evaluar();
+})();
+</script>
+</body>
+</html>

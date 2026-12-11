@@ -1,0 +1,1219 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Préstamos y lifetimes · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="prestamos-y-lifetimes">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 05 DE 11</span><h1>Préstamos, lifetimes y punteros inteligentes</h1><p class="lede">El analizador de Gonzalo Zambrano lee un registro de unos 12 MB, 180.096 líneas, y convierte cada una en una `Linea` sin copiar ni una letra: guarda punteros al texto original. Eso es rápido, pero abre una pregunta que en C acaba en fallos de seguridad: ¿qué pasa si el texto original desaparece mientras alguien lo sigue mirando? Este capítulo enseña la regla con la que Rust la responde: muchos lectores o un solo escritor, y ninguna referencia que viva más que su dueño. Al final, `Box`, `Rc` y `RefCell` cubren los casos que la regla simple no alcanza.</p></header>
+<section><h2>Referencias: <code>&amp;</code> para leer y <code>&amp;mut</code> para modificar</h2><div class="prose"><p>En el capítulo anterior, <a href="https://aaramirez.github.io/rust/04-ownership.html" target="_blank" rel="noopener">Ownership y movimientos</a>, vimos el <b>ownership</b> (<i>ownership</i>, propiedad: quién es dueño de un valor): cada valor tiene <b>un</b> dueño, y pasar un valor a una función le cambia el dueño. Eso se vuelve incómodo muy rápido. Si una función solo quiere <i>mirar</i> una línea del registro, no hace falta que se la lleve: devolverla después sería puro ruido. Gonzalo Zambrano, el ingeniero de plataforma de Tienda Ejemplo, tiene el problema en su analizador: la función <code>leer_linea</code> recibe el texto de una línea y devuelve una <code>Linea</code> con la hora, el nivel y la ruta. Si <code>leer_linea</code> se quedara con el texto, el programa no podría volver a usarlo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Imagina un libro de la biblioteca. Su dueño es la biblioteca. Puede <b>prestarlo para leer</b>: a varias personas a la vez, cada una con su fotocopia de la tarjeta de préstamo, porque leer no estropea nada. O puede <b>prestarlo para anotar en los márgenes</b>: a una sola persona, y mientras tanto nadie más lo lee, porque encontraría la página a medio rayar. Lo que la biblioteca nunca hace es prestar el libro para que lo anoten y, a la vez, dejar que otro lo lea. Y el libro prestado no puede durar más que la biblioteca: si se incendia, las tarjetas de préstamo no valen.</p></div><div class="prose"><p>Una <b>referencia</b> (<i>reference</i>) es eso: un préstamo. Es una dirección de memoria que apunta a un valor que es de otro, con una garantía del compilador: apunta a algo que existe. Se escribe con un <code>&amp;</code> delante. Tomar una referencia se llama <b>tomar prestado</b> (<i>borrow</i>), y por eso a esta parte de Rust se la llama el sistema de préstamos.</p><p>Hay dos clases:</p><ul><li><b><code>&amp;T</code>, referencia compartida</b> (<i>shared reference</i>): permite <b>leer</b> el valor. Se pueden tener todas las que se quiera a la vez.</li><li><b><code>&amp;mut T</code>, referencia exclusiva</b> (<i>mutable reference</i>): permite <b>leer y modificar</b>. Solo puede haber una a la vez.</li></ul><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn contar(lineas: &amp;[String], buscado: &amp;str) -&gt; usize {</span>
+<span class="ln">    lineas.iter().filter(|l| l.contains(buscado)).count()</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">fn agregar_marca(lineas: &amp;mut [String], marca: &amp;str) {</span>
+<span class="ln">    for l in lineas.iter_mut() {</span>
+<span class="ln">        l.push_str(marca);</span>
+<span class="ln">    }</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">fn main() {</span>
+<span class="ln">    let mut lineas = vec![String::from("GET /api/v1/pedidos 200")];</span>
+<span class="ln">    println!("{}", contar(&amp;lineas, "200")); // presta para leer</span>
+<span class="ln">    agregar_marca(&amp;mut lineas, " [revisada]"); // presta para modificar</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Al llamar, el <code>&amp;</code> o el <code>&amp;mut</code> se escribe a propósito: quien lee el código ve de un vistazo si la función va a mirar o a modificar. Una referencia <b>no es dueña</b>: cuando sale de alcance no libera nada, porque el valor sigue siendo de su dueño. Y la referencia compartida es de solo lectura: intentar modificar a través de ella es un error de compilación (<code>E0596</code>, con el mensaje completo en la guía del proyecto), que además sugiere el arreglo: cambiar <code>&amp;String</code> por <code>&amp;mut String</code>.</p><p>Si vienes de Python, JavaScript o Java, casi todo lo que usas ya es una referencia, y cualquiera con una referencia puede modificar el objeto sin que nada lo avise. Si vienes de C, una referencia es un puntero, pero sin los peligros: no puede ser nulo y no puede quedar apuntando a memoria liberada. Rust consigue esas garantías con la regla de la sección siguiente.</p></div></section>
+<section><h2>La regla: muchos lectores o un solo escritor</h2><div class="prose"><p>La regla cabe en una frase: <b>en cada momento, un valor tiene o bien cualquier cantidad de referencias <code>&amp;</code>, o bien exactamente una referencia <code>&amp;mut</code>, pero nunca las dos clases a la vez.</b></p></div><figure class="fig fig-comparacion" id="05-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 345" style="min-width:740px" role="img" aria-label="La regla de los préstamos en tres cuadros. A la izquierda, tres lectores (a, b y c, cada uno con una referencia &amp;lineas) apuntan a la vez al mismo valor lineas: está permitido. En el centro, un solo escritor (w, con &amp;mut lineas) apunta al valor: está permitido. A la derecha, un lector y un escritor al mismo tiempo sobre el mismo valor: el compilador lo rechaza con el error E0502.">
+<defs>
+<marker id="f05d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f05d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f05d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f05d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f05d1-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f05d1-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-tra)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">LA REGLA DE LOS PRÉSTAMOS</text>
+<rect x="20" y="38" width="270" height="262" rx="10" class="caja" />
+<text x="155" y="62" class="t t-b" text-anchor="middle">Muchos lectores</text>
+<rect x="190" y="140" width="85" height="50" rx="8" class="c-enl" />
+<text x="232" y="160" class="t t-s t-mono" text-anchor="middle">lineas</text>
+<text x="232" y="177" class="t t-xs t-m" text-anchor="middle">el dueño</text>
+<text x="155" y="278" class="t t-s t-b k-enl" text-anchor="middle">✓ permitido</text>
+<rect x="315" y="38" width="270" height="262" rx="10" class="caja" />
+<text x="450" y="62" class="t t-b" text-anchor="middle">Un solo escritor</text>
+<rect x="485" y="140" width="85" height="50" rx="8" class="c-enl" />
+<text x="527" y="160" class="t t-s t-mono" text-anchor="middle">lineas</text>
+<text x="527" y="177" class="t t-xs t-m" text-anchor="middle">el dueño</text>
+<text x="450" y="278" class="t t-s t-b k-enl" text-anchor="middle">✓ permitido</text>
+<rect x="610" y="38" width="270" height="262" rx="10" class="caja" />
+<text x="745" y="62" class="t t-b" text-anchor="middle">Lectores y escritor a la vez</text>
+<rect x="780" y="140" width="85" height="50" rx="8" class="c-enl" />
+<text x="822" y="160" class="t t-s t-mono" text-anchor="middle">lineas</text>
+<text x="822" y="177" class="t t-xs t-m" text-anchor="middle">el dueño</text>
+<text x="745" y="278" class="t t-s t-b k-apl" text-anchor="middle">✗ E0502: el compilador no compila</text>
+<rect x="34" y="78" width="96" height="34" rx="7" class="c-red" />
+<text x="82" y="99" class="t t-s t-mono" text-anchor="middle">a: &amp;lineas</text>
+<path d="M130 95L188 152.4" class="ln s-red" marker-end="url(#f05d1-r)" style="stroke-width:2"/>
+<rect x="34" y="148" width="96" height="34" rx="7" class="c-red" />
+<text x="82" y="169" class="t t-s t-mono" text-anchor="middle">b: &amp;lineas</text>
+<path d="M130 165L188 165.0" class="ln s-red" marker-end="url(#f05d1-r)" style="stroke-width:2"/>
+<rect x="34" y="218" width="96" height="34" rx="7" class="c-red" />
+<text x="82" y="239" class="t t-s t-mono" text-anchor="middle">c: &amp;lineas</text>
+<path d="M130 235L188 177.6" class="ln s-red" marker-end="url(#f05d1-r)" style="stroke-width:2"/>
+<rect x="329" y="148" width="96" height="34" rx="7" class="c-fis" />
+<text x="377" y="169" class="t t-s t-mono" text-anchor="middle">w: &amp;mut lineas</text>
+<path d="M425 165L483 165.0" class="ln s-fis" marker-end="url(#f05d1-o)" style="stroke-width:2"/>
+<rect x="624" y="88" width="96" height="34" rx="7" class="c-red" />
+<text x="672" y="109" class="t t-s t-mono" text-anchor="middle">r: &amp;lineas</text>
+<path d="M720 105L778 154.2" class="ln s-red" marker-end="url(#f05d1-r)" style="stroke-width:2"/>
+<rect x="624" y="208" width="96" height="34" rx="7" class="c-fis" />
+<text x="672" y="229" class="t t-s t-mono" text-anchor="middle">w: &amp;mut lineas</text>
+<path d="M720 225L778 175.8" class="ln s-fis" marker-end="url(#f05d1-o)" style="stroke-width:2"/>
+<path d="M838 104L862 128" class="ln s-warm" style="stroke-width:3"/>
+<path d="M862 104L838 128" class="ln s-warm" style="stroke-width:3"/>
+<text x="450" y="328" class="t t-s t-m" text-anchor="middle">Todos los que se quiera pueden leer a la vez; para escribir hay que estar solo.</text>
+</svg></div><figcaption><b>La regla de los préstamos.</b> Tres casos sobre el mismo valor <code>lineas</code>. A la izquierda, tres lectores (<code>a</code>, <code>b</code> y <code>c</code>) apuntan a la vez: está permitido. En el centro, un solo escritor (<code>w</code>, con <code>&amp;mut</code>): también. A la derecha, un lector y un escritor al mismo tiempo: el compilador lo rechaza con el error <code>E0502</code>. Para escribir hay que estar solo; para leer, no.</figcaption></figure><div class="prose"><p>¿Por qué esta regla tan estricta? Porque el daño que previene es muy concreto. Mira este programa:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main() {</span>
+<span class="ln">    let mut lineas = vec![String::from("a"), String::from("b")];</span>
+<span class="ln">    let primera = &amp;lineas[0];</span>
+<span class="ln">    lineas.push(String::from("c"));</span>
+<span class="ln">    println!("{primera}");</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Un <b><code>Vec</code></b> (<i>vector</i>, la lista que crece) guarda sus elementos en un bloque contiguo del montículo, con un tamaño reservado (la <b>capacidad</b>, <i>capacity</i>). Cuando <code>push</code> agrega un elemento y ya no cabe, el <code>Vec</code> pide un bloque más grande, <b>copia</b> todo allá y libera el bloque viejo. Si <code>primera</code> seguía apuntando al bloque viejo, ahora apunta a memoria liberada: es el error de <i>usar memoria liberada</i> del capítulo <a href="https://aaramirez.github.io/rust/01-por-que-rust.html" target="_blank" rel="noopener">Por qué Rust</a>, el que en C compila y falla en producción. Rust lo detecta por la regla: <code>primera</code> es un lector, <code>push</code> es un escritor, y los dos están vivos a la vez.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0502]: cannot borrow `lineas` as mutable because it is also borrowed as immutable</span>
+<span class="ln"> --&gt; e0502.rs:4:5</span>
+<span class="ln">  |</span>
+<span class="ln">3 |     let primera = &amp;lineas[0];</span>
+<span class="ln">  |                    ------ immutable borrow occurs here</span>
+<span class="ln">4 |     lineas.push(String::from("c"));</span>
+<span class="ln">  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here</span>
+<span class="ln">5 |     println!("{primera}");</span>
+<span class="ln">  |                ------- immutable borrow later used here</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Fíjate en que el mensaje cuenta la historia completa con tres marcas: dónde nació el préstamo de lectura, dónde chocó el de escritura y hasta dónde seguía vivo el primero. Con esas tres líneas casi siempre alcanza para arreglarlo.</p><p>La misma regla prohíbe <b>dos escritores a la vez</b> (<code>E0499</code>, «no se puede tomar prestado como mutable más de una vez»). Es la versión sin hilos de una <b>carrera de datos</b> (<i>data race</i>): dos partes del programa modificando lo mismo sin coordinarse. Rust la impide también cuando hay un solo hilo, y por eso, cuando lleguemos a la <a href="https://aaramirez.github.io/rust/09-concurrencia.html" target="_blank" rel="noopener">concurrencia</a>, la misma regla protegerá a los hilos sin más trucos. La biblioteca del analizador la respeta en todas partes: <code>Resumen::agregar(&amp;mut self, …)</code> pide acceso exclusivo para sumar una línea al resumen, y <code>Resumen::ms_promedio(&amp;self)</code> solo mira.</p><p>El programa <code>cap05_prestamos</code> reúne las versiones que <b>sí compilan</b>: dos lectores a la vez, un escritor cuando los lectores ya terminaron, y la regla funcionando en la función <code>contar</code> y en <code>agregar_marca</code>.</p></div></section>
+<section><h2>El verificador de préstamos (<i>borrow checker</i>)</h2><div class="prose"><p>Quien aplica la regla es una parte del compilador, el <b>verificador de préstamos</b> (<i>borrow checker</i>). Trabaja <b>al compilar</b>: no existe en el programa terminado, no gasta memoria ni tiempo de ejecución. Todo lo que ves, de <code>&amp;</code> a <code>&amp;mut</code>, desaparece al generar el código; lo único que queda es una dirección, igual que un puntero de C. La seguridad se paga en el esfuerzo de escribir el programa, no al correrlo.</p><p>El verificador no se fija en las llaves, sino en <b>cuánto dura de verdad cada préstamo</b>: desde que nace la referencia hasta su <b>último uso</b>. Antes de 2018 era más burdo (el préstamo duraba hasta la llave de cierre) y rechazaba programas correctos. Los <b>préstamos no léxicos</b> (<i>non-lexical lifetimes</i>, NLL) llegaron con Rust 1.31 (diciembre de 2018, edición 2018) y con Rust 1.36 (julio de 2019) a la edición 2015. Con ellos, este programa compila:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let mut lineas = vec![String::from("a"), String::from("b")];</span>
+<span class="ln">let primera = &amp;lineas[0];</span>
+<span class="ln">println!("{primera}"); // último uso de primera: su préstamo termina aquí</span>
+<span class="ln">lineas.push(String::from("c")); // ya nadie lee: se puede escribir</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Es el mismo código de antes con dos líneas intercambiadas. Antes chocaba porque <code>primera</code> se usaba <b>después</b> del <code>push</code>; ahora no.</p></div><figure class="fig fig-esquema" id="05-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 330" style="min-width:740px" role="img" aria-label="Dos versiones del mismo código dibujadas con barras de duración. A la izquierda no compila: la referencia primera, que lee, vive desde la línea 3 hasta su último uso en la línea 5, y el push de la línea 4 escribe mientras esa barra sigue abierta; las dos barras se solapan en la línea 4 y el compilador da el error E0502. A la derecha compila: se mueve el println a la línea 4, la barra de lectura termina ahí y el push de la línea 5 ya no choca con nadie.">
+<defs>
+<marker id="f05d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f05d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f05d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f05d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f05d2-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f05d2-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-tra)"/></marker>
+</defs>
+<text x="20" y="22" class="t t-xs t-m" text-anchor="start">NO COMPILA: EL LECTOR SIGUE VIVO CUANDO SE ESCRIBE</text>
+<rect x="12" y="32" width="428" height="250" rx="10" class="caja" />
+<text x="378" y="56" class="t t-s t-b k-red" text-anchor="middle">&amp;</text>
+<text x="418" y="56" class="t t-s t-b k-fis" text-anchor="middle">&amp;mut</text>
+<text x="26" y="91" class="t t-s t-m t-mono" text-anchor="start">2</text>
+<text x="46" y="91" class="t t-s t-mono" text-anchor="start">let mut lineas = vec![a, b];</text>
+<text x="26" y="125" class="t t-s t-m t-mono" text-anchor="start">3</text>
+<text x="46" y="125" class="t t-s t-mono" text-anchor="start">let primera = &amp;lineas[0];</text>
+<text x="26" y="159" class="t t-s t-m t-mono" text-anchor="start">4</text>
+<text x="46" y="159" class="t t-s t-mono" text-anchor="start">lineas.push(c);</text>
+<text x="26" y="193" class="t t-s t-m t-mono" text-anchor="start">5</text>
+<text x="46" y="193" class="t t-s t-mono" text-anchor="start">println!(&quot;{primera}&quot;);</text>
+<rect x="366" y="108" width="24" height="94" rx="5" class="c-red" />
+<rect x="406" y="142" width="24" height="26" rx="5" class="c-fis" />
+<rect x="368" y="140" width="76" height="30" rx="6" class="c-apl" style="fill:none;stroke-width:2.5"/>
+<text x="235" y="232" class="t t-s" text-anchor="middle">La barra azul (primera) llega hasta su último uso, en la línea 5.</text>
+<text x="235" y="250" class="t t-s" text-anchor="middle">La naranja (push) escribe en la línea 4: las dos se solapan.</text>
+<text x="235" y="270" class="t t-b k-warm" text-anchor="middle">✗ E0502</text>
+<text x="470" y="22" class="t t-xs t-m" text-anchor="start">COMPILA: EL LECTOR TERMINA ANTES DE ESCRIBIR</text>
+<rect x="462" y="32" width="428" height="250" rx="10" class="caja" />
+<text x="828" y="56" class="t t-s t-b k-red" text-anchor="middle">&amp;</text>
+<text x="868" y="56" class="t t-s t-b k-fis" text-anchor="middle">&amp;mut</text>
+<text x="476" y="91" class="t t-s t-m t-mono" text-anchor="start">2</text>
+<text x="496" y="91" class="t t-s t-mono" text-anchor="start">let mut lineas = vec![a, b];</text>
+<text x="476" y="125" class="t t-s t-m t-mono" text-anchor="start">3</text>
+<text x="496" y="125" class="t t-s t-mono" text-anchor="start">let primera = &amp;lineas[0];</text>
+<text x="476" y="159" class="t t-s t-m t-mono" text-anchor="start">4</text>
+<text x="496" y="159" class="t t-s t-mono" text-anchor="start">println!(&quot;{primera}&quot;);</text>
+<text x="476" y="193" class="t t-s t-m t-mono" text-anchor="start">5</text>
+<text x="496" y="193" class="t t-s t-mono" text-anchor="start">lineas.push(c);</text>
+<rect x="816" y="108" width="24" height="60" rx="5" class="c-red" />
+<rect x="856" y="176" width="24" height="26" rx="5" class="c-fis" />
+<text x="685" y="232" class="t t-s" text-anchor="middle">primera se usa por última vez en la línea 4 y su préstamo termina ahí.</text>
+<text x="685" y="250" class="t t-s" text-anchor="middle">El push de la línea 5 ya no choca con nadie.</text>
+<text x="685" y="270" class="t t-b" style="fill:var(--good)" text-anchor="middle">✓ compila</text>
+<text x="450" y="312" class="t t-s t-m" text-anchor="middle">El préstamo dura desde que nace la referencia hasta su última lectura, no hasta la llave que cierra: así funcionan los préstamos no léxicos (NLL).</text>
+</svg></div><figcaption><b>El préstamo dura hasta el último uso.</b> El mismo código en dos versiones, con una barra por cada préstamo (azul, de lectura; naranja, de escritura). A la izquierda, la barra de <code>primera</code> llega hasta la línea 5 y el <code>push</code> de la línea 4 escribe cuando todavía está abierta: las barras se solapan y hay error <code>E0502</code>. A la derecha, <code>println</code> pasa a la línea 4, la barra de lectura termina ahí y el <code>push</code> de la línea 5 ya no choca con nadie.</figcaption></figure><div class="lab" id="05-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El verificador de préstamos con flechas: elige un escenario y mira dónde chocan los préstamos</h3></div><p class="hint">Elige uno de seis escenarios y mueve el control «La ejecución va por la línea» (o usa Paso y Atrás). A la izquierda ves el código real; a la derecha, una barra por cada préstamo, azul si lee, naranja si escribe, verde punteada si se lleva al dueño. Arriba, las flechas van de cada referencia a su dueño, y se ponen en rojo cuando dos préstamos vivos chocan. Los mensajes son los que da el compilador (Rust 1.100.1, con la ruta abreviada). Compara los escenarios 2 y 5: el mismo código con dos líneas cambiadas de orden.</p><style>
+[id="05-lab-1"] .r5l1-svg{width:100%;max-width:640px;display:block;height:auto;margin:0 auto;font-family:var(--f-display)}
+[id="05-lab-1"] .r5l1-svg text{fill:var(--muted);font-size:11px}
+[id="05-lab-1"] .r5l1-svg .r5l1-m{font-family:var(--f-mono);fill:var(--ink)}
+[id="05-lab-1"] .r5l1-svg .r5l1-t{fill:var(--ink);font-weight:700}
+[id="05-lab-1"] .r5l1-caja{position:relative;padding-right:142px;background:var(--card);border:1px solid var(--line);border-radius:10px;max-width:640px;margin:0 auto;width:100%;box-sizing:border-box}
+[id="05-lab-1"] .r5l1-cod{overflow-x:auto}
+[id="05-lab-1"] .r5l1-fila{display:flex;align-items:center;height:26px;white-space:pre;font:500 .78rem var(--f-mono);font-variant-ligatures:none;color:var(--ink);border-left:3px solid transparent;min-width:max-content}
+[id="05-lab-1"] .r5l1-fila i{font-style:normal;display:inline-block;width:2.2em;text-align:right;color:var(--muted);margin-right:.9em;flex:none}
+[id="05-lab-1"] .r5l1-fila.r5l1-cur{background:var(--accent-soft);border-left-color:var(--accent)}
+[id="05-lab-1"] .r5l1-fila.r5l1-mal{background:var(--warm-soft)}
+[id="05-lab-1"] .r5l1-fila.r5l1-cur.r5l1-mal{border-left-color:var(--warm)}
+[id="05-lab-1"] .r5l1-barras{position:absolute;right:0;top:0;bottom:0;width:136px;border-left:1px dashed var(--line)}
+[id="05-lab-1"] .r5l1-barra{position:absolute;width:26px;border-radius:6px;border:2px solid var(--accent);background:var(--accent-soft);box-sizing:border-box;transition:opacity .15s}
+[id="05-lab-1"] .r5l1-barra.r5l1-w{border-color:var(--warm);background:var(--warm-soft)}
+[id="05-lab-1"] .r5l1-barra.r5l1-m{border-color:var(--good);background:var(--good-soft);border-style:dashed}
+[id="05-lab-1"] .r5l1-barra.r5l1-res{border-style:dotted}
+[id="05-lab-1"] .r5l1-barra.r5l1-off{opacity:.3}
+[id="05-lab-1"] .r5l1-barra span{position:absolute;left:30px;top:0;font:600 .68rem var(--f-mono);color:var(--muted);white-space:nowrap}
+[id="05-lab-1"] .r5l1-barras .r5l1-tit{position:absolute;top:-1px;left:6px;font:700 .62rem var(--f-display);letter-spacing:.06em;color:var(--muted);text-transform:uppercase}
+[id="05-lab-1"] .r5l1-leyenda{display:flex;flex-wrap:wrap;gap:6px 14px;font:500 .78rem var(--f-display);color:var(--muted);max-width:640px;margin:0 auto}
+[id="05-lab-1"] .r5l1-leyenda b{color:var(--ink)}
+[id="05-lab-1"] .r5l1-sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:2px solid var(--accent);background:var(--accent-soft);vertical-align:-1px;margin-right:4px}
+[id="05-lab-1"] .r5l1-sw.r5l1-w{border-color:var(--warm);background:var(--warm-soft)}
+[id="05-lab-1"] .r5l1-sw.r5l1-m{border-color:var(--good);background:var(--good-soft)}
+[id="05-lab-1"] .r5l1-err{font:500 .72rem/1.5 var(--f-mono);font-variant-ligatures:none;background:var(--paper);border-radius:8px;padding:8px 12px;margin:0;white-space:pre;overflow-x:auto;max-width:640px;width:100%;box-sizing:border-box}
+[id="05-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="opciones">
+  <label>Escenario
+    <select id="r5l1-esc" aria-label="Escenario">
+      <option value="0">1 · Dos lectores a la vez</option>
+      <option value="1">2 · Leer y escribir a la vez</option>
+      <option value="2">3 · Dos escritores a la vez</option>
+      <option value="3">4 · Soltar al dueño con un préstamo vivo</option>
+      <option value="4">5 · El mismo código del 2, con el uso reordenado</option>
+      <option value="5">6 · Un push con el len() adentro</option>
+    </select></label>
+</div>
+<div class="ctls">
+  <label class="ctl"><span>La ejecución va por la línea</span><output id="r5l1-lin-o">2</output>
+    <input type="range" id="r5l1-lin" min="1" max="6" step="1" value="2" aria-label="Línea que se ejecuta"></label>
+</div>
+<div class="btns">
+  <button type="button" id="r5l1-atras">Atrás</button>
+  <button type="button" id="r5l1-paso" class="primary">Paso</button>
+  <button type="button" id="r5l1-rein">Reiniciar</button>
+  <label style="display:inline-flex;gap:6px;align-items:center;font:600 .82rem var(--f-display);color:var(--muted)"><input type="checkbox" id="r5l1-ver" checked> Mostrar el mensaje del compilador</label>
+</div>
+<svg class="r5l1-svg" id="r5l1-svg" viewBox="0 0 400 124" role="img" aria-label="Préstamos vivos y su dueño"></svg>
+<div class="r5l1-caja">
+  <div class="r5l1-cod" id="r5l1-cod"></div>
+  <div class="r5l1-barras" id="r5l1-barras" aria-hidden="true"></div>
+</div>
+<div class="r5l1-leyenda" id="r5l1-ley"></div>
+<div class="readout texto" aria-live="polite"><span id="r5l1-out"></span></div>
+<pre class="r5l1-err" id="r5l1-err" aria-label="Mensaje del compilador"></pre></div><div class="prose"><p>Los escenarios 4 y 6 enseñan dos casos que sorprenden. En el 4, <b>mover</b> un valor también choca con un préstamo vivo (<code>E0505</code>): pasar <code>texto</code> a otra función le cambia el dueño, y los que lo tenían prestado quedarían apuntando a un lugar que ya no es suyo. En el 6, <code>lineas.push(lineas.len().to_string())</code> compila aunque parezca tener un <code>&amp;mut</code> y un <code>&amp;</code> a la vez: los <b>préstamos de dos fases</b> (<i>two-phase borrows</i>) reservan primero el acceso exclusivo y lo activan solo después de evaluar los argumentos. Es un permiso explícito del compilador, no un descuido. Todo lo demás, la regla se cumple a rajatabla.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Rompe y arregla un préstamo en el Rust Playground</h3></div><p>Abre el <a href="https://play.rust-lang.org/" target="_blank" rel="noopener">Rust Playground</a> (público, gratuito y sin registro). Borra lo que haya y pega este programa:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main() {</span>
+<span class="ln">    let mut lineas = vec![String::from("a"), String::from("b")];</span>
+<span class="ln">    let primera = &amp;lineas[0];</span>
+<span class="ln">    lineas.push(String::from("c"));</span>
+<span class="ln">    println!("{primera}");</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps"><li><span>Pulsa <i>Run</i>. Lee el error completo, sobre todo las tres marcas (<code>immutable borrow occurs here</code>, <code>mutable borrow occurs here</code> y <code>immutable borrow later used here</code>).</span></li><li><span>Intercambia las líneas del <code>push</code> y del <code>println!</code> y pulsa <i>Run</i> otra vez.</span></li><li><span>Quita el <code>println!</code> por completo. ¿Compila? ¿Por qué?</span></li><li><span>Cambia <code>let primera = &amp;lineas[0];</code> por <code>let primera = lineas[0].clone();</code> y vuelve al orden original. En el menú <i>Tools</i> puedes pasar el código por <i>Clippy</i> (el revisor que avisa de errores comunes y de código poco idiomático) y por <i>Rustfmt</i> (el formateador que ordena el estilo).</span></li></ol><p><b>Qué observar:</b> el primer intento da <code>E0502</code>; al reordenar compila, porque el préstamo de <code>primera</code> termina en su último uso. Sin el <code>println!</code> también compila: nadie usa <code>primera</code> después del <code>push</code>, así que su préstamo ni siquiera llega a vivir lo suficiente para chocar. Con <code>.clone()</code> compila en cualquier orden, a cambio de copiar el texto. El Playground puede tener una versión del compilador distinta de la de tu máquina: las palabras del mensaje pueden variar un poco, no la idea.</p></div></section>
+<section><h2>Lifetimes: cuánto vive una referencia</h2><div class="prose"><p>La regla de los lectores y el escritor cuida el uso <i>a la vez</i>. Falta cuidar lo que pasa cuando el <b>dueño</b> desaparece. Un <b>lifetime</b> (<i>lifetime</i>, tiempo de vida) es la región del programa durante la cual una referencia es válida. Cada valor vive desde que se crea hasta que su dueño sale de alcance; cada referencia vive, como máximo, mientras viva ese valor. La regla de oro es una sola: <b>una referencia nunca puede vivir más que el valor al que apunta.</b></p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main() {</span>
+<span class="ln">    let referencia;</span>
+<span class="ln">    {</span>
+<span class="ln">        let linea = String::from("2026-11-27T19:40:02-05:00 ERROR pedidos");</span>
+<span class="ln">        referencia = &amp;linea;</span>
+<span class="ln">    }                          // aquí `linea` sale de alcance y se libera</span>
+<span class="ln">    println!("{referencia}");  // ¿a qué apunta ahora?</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En C, un puntero así se llama <b>puntero colgante</b> (<i>dangling pointer</i>): sigue guardando una dirección, pero el bloque que había ahí ya no es suyo. Leerlo es el error clásico de <i>usar memoria liberada</i>; en un servidor de producción es la clase de fallo detrás de muchas vulnerabilidades, y explotarlo es el tema de <a href="https://aaramirez.github.io/seguridad-informatica/03-errores-de-memoria.html" target="_blank" rel="noopener">Seguridad informática, capítulo 3</a>. En Rust, el programa <b>no compila</b>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0597]: `linea` does not live long enough</span>
+<span class="ln"> --&gt; e0597.rs:5:22</span>
+<span class="ln">  |</span>
+<span class="ln">4 |         let linea = String::from("2026-11-27T19:40:02-05:00 ERROR pedidos");</span>
+<span class="ln">  |             ----- binding `linea` declared here</span>
+<span class="ln">5 |         referencia = &amp;linea;</span>
+<span class="ln">  |                      ^^^^^^ borrowed value does not live long enough</span>
+<span class="ln">6 |     }</span>
+<span class="ln">  |     - `linea` dropped here while still borrowed</span>
+<span class="ln">7 |     println!("{referencia}");</span>
+<span class="ln">  |                ---------- borrow later used here</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El compilador comparó dos regiones: <code>linea</code> vive hasta la llave de la línea 6, y <code>referencia</code> se usa en la línea 7. Como el préstamo es más largo que el dueño, lo rechaza. El mensaje tiene otra vez tres marcas: dónde se declaró el dueño, dónde murió y dónde se usó de todos modos.</p></div><div class="lab" id="05-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una referencia que sobrevive a su dueño: el error que en C sería un fallo en producción</h3></div><p class="hint">Elige uno de cuatro programas y avanza con Paso (o Iniciar). A la izquierda está el código; a la derecha, la pila con las variables y el montículo con los bloques; las flechas azules son dueños y las verdes, préstamos. Cuando un bloque se libera, se desvanece con la línea donde ocurrió, y la flecha que sigue apuntando a él se pone naranja y punteada. El texto del bloque se abrevia con «…». Cambia «Quién lo ejecuta» a «El mismo programa en C (simulado)» para ver qué haría el mismo programa sin verificador de préstamos: lee memoria liberada sin aviso. Esa parte es una simulación ilustrativa, no una medición. Los mensajes de Rust son los reales.</p><style>
+[id="05-lab-2"] .r5l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:6px}
+[id="05-lab-2"] .r5l2-btns button{font-size:.8rem;padding:5px 10px}
+[id="05-lab-2"] .r5l2-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:10px}
+[id="05-lab-2"] .r5l2-col{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="05-lab-2"] pre.r5l2-cod{margin:0;padding:0;background:none;border:0;font:500 .8rem/1.6 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="05-lab-2"] .r5l2-lin{display:block;padding:0 6px;border-radius:4px;border-left:3px solid transparent}
+[id="05-lab-2"] .r5l2-lin i{font-style:normal;color:var(--muted);display:inline-block;width:1.7em}
+[id="05-lab-2"] .r5l2-lin.r5l2-act{background:var(--accent-soft);border-left-color:var(--accent)}
+[id="05-lab-2"] svg.r5l2-mem{display:block;width:100%;max-width:640px;height:auto}
+[id="05-lab-2"] .r5l2-mem text{font:600 11px var(--f-mono);fill:var(--ink)}
+[id="05-lab-2"] .r5l2-mem .r5l2-t{font:700 11px var(--f-display);fill:var(--muted);letter-spacing:.06em}
+[id="05-lab-2"] .r5l2-mem .r5l2-m{font:600 10px var(--f-display);fill:var(--muted)}
+[id="05-lab-2"] .r5l2-mem .r5l2-w{fill:var(--warm)}
+[id="05-lab-2"] .r5l2-marco{fill:var(--paper);stroke:var(--line);stroke-width:1.5}
+[id="05-lab-2"] .r5l2-celda{fill:var(--card);stroke:var(--accent);stroke-width:1.5}
+[id="05-lab-2"] .r5l2-celda.r5l2-ref{stroke:var(--good)}
+[id="05-lab-2"] .r5l2-celda.r5l2-colg{stroke:var(--warm);stroke-dasharray:3 3}
+[id="05-lab-2"] .r5l2-celda.r5l2-mov,[id="05-lab-2"] .r5l2-celda.r5l2-muerto,[id="05-lab-2"] .r5l2-celda.r5l2-vacio{stroke:var(--muted);stroke-dasharray:3 3;fill:var(--paper)}
+[id="05-lab-2"] .r5l2-mov-t{fill:var(--muted)!important;text-decoration:line-through}
+[id="05-lab-2"] .r5l2-mut-t{fill:var(--muted)!important}
+[id="05-lab-2"] .r5l2-bloque{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2}
+[id="05-lab-2"] .r5l2-bloque.r5l2-lib{fill:var(--card);stroke:var(--muted);stroke-dasharray:4 3;opacity:.45}
+[id="05-lab-2"] .r5l2-bloque.r5l2-nuevo{animation:r5l2-ap .9s ease-out}
+[id="05-lab-2"] .r5l2-flecha{stroke:var(--accent);stroke-width:2;fill:none}
+[id="05-lab-2"] .r5l2-flecha.r5l2-fref{stroke:var(--good)}
+[id="05-lab-2"] .r5l2-flecha.r5l2-fcolg{stroke:var(--warm);stroke-dasharray:5 4}
+@keyframes r5l2-ap{from{opacity:1;stroke:var(--warm)}to{opacity:.45}}
+@media (prefers-reduced-motion:reduce){[id="05-lab-2"] .r5l2-bloque.r5l2-nuevo{animation:none}}
+[id="05-lab-2"] .r5l2-fila{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+[id="05-lab-2"] .readout.texto{display:block;line-height:1.55}
+[id="05-lab-2"] .r5l2-err{font:500 .72rem/1.5 var(--f-mono);font-variant-ligatures:none;background:var(--paper);border-radius:8px;padding:8px 12px;margin:10px 0 0;white-space:pre;overflow-x:auto}
+</style>
+<div>
+  <span class="r5l2-rot">1. Elige un programa</span>
+  <div class="btns r5l2-btns" id="r5l2-prog" role="group" aria-label="Programas de ejemplo"></div>
+</div>
+<div style="margin-top:10px">
+  <span class="r5l2-rot">2. Quién lo ejecuta</span>
+  <div class="btns r5l2-btns" id="r5l2-modo" role="group" aria-label="Quién lo ejecuta"></div>
+</div>
+<div class="r5l2-cols">
+  <div class="r5l2-col">
+    <span class="r5l2-rot">Código</span>
+    <pre class="r5l2-cod" id="r5l2-cod" aria-label="Código del programa"></pre>
+  </div>
+  <div class="r5l2-col">
+    <span class="r5l2-rot">Memoria</span>
+    <svg class="r5l2-mem" id="r5l2-mem" viewBox="0 0 420 260" role="img" aria-label="La pila con los marcos de las funciones y sus variables, a la izquierda, y el montículo con sus bloques, a la derecha. Una flecha azul une cada variable dueña con su bloque; una flecha verde marca un préstamo, y una naranja punteada, una referencia que apunta a algo ya liberado."></svg>
+  </div>
+</div>
+<div class="r5l2-fila">
+  <button type="button" id="r5l2-paso">Paso</button>
+  <button type="button" id="r5l2-atras">Atrás</button>
+  <button type="button" id="r5l2-play">Iniciar</button>
+  <button type="button" id="r5l2-rein">Reiniciar</button>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r5l2-out"></span></div>
+<pre class="r5l2-err" id="r5l2-err" aria-label="Mensaje del compilador"></pre></div><div class="prose"><p>Hay una variante más sutil, que los programadores nuevos escriben mucho: <b>devolver una referencia a una variable local</b>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn crear&lt;'a&gt;() -&gt; &amp;'a String {</span>
+<span class="ln">    let s = String::from("hola");</span>
+<span class="ln">    &amp;s</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>s</code> vive solo dentro de <code>crear</code>; al terminar la función se libera, y la referencia que sale iría a parar a quien llamó, apuntando a un lugar vacío. El compilador lo detiene con <code>E0515</code> y un mensaje que lo dice claro: «devuelve una referencia a datos que son de la función actual» (<i>returns a reference to data owned by the current function</i>). La solución casi siempre es <b>devolver el valor y no la referencia</b>: <code>fn crear() -&gt; String { … s }</code> mueve el dueño hacia afuera (programa 4 del laboratorio) y el bloque sigue vivo en manos de quien lo recibe.</p></div></section>
+<section><h2>Anotaciones de lifetime y las reglas de elisión</h2><div class="prose"><p>A veces el compilador no puede saber de quién depende una referencia que sale de una función. Este programa de dos entradas y una salida es el ejemplo clásico:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn la_mas_larga(a: &amp;str, b: &amp;str) -&gt; &amp;str {</span>
+<span class="ln">    if a.len() &gt;= b.len() { a } else { b }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0106]: missing lifetime specifier</span>
+<span class="ln"> --&gt; e0106.rs:1:38</span>
+<span class="ln">  |</span>
+<span class="ln">1 | fn la_mas_larga(a: &amp;str, b: &amp;str) -&gt; &amp;str {</span>
+<span class="ln">  |                    ----     ----     ^ expected named lifetime parameter</span>
+<span class="ln">  |</span>
+<span class="ln">  = help: this function's return type contains a borrowed value, but the signature does not say whether it is borrowed from `a` or `b`</span>
+<span class="ln">help: consider introducing a named lifetime parameter</span>
+<span class="ln">  |</span>
+<span class="ln">1 | fn la_mas_larga&lt;'a&gt;(a: &amp;'a str, b: &amp;'a str) -&gt; &amp;'a str {</span>
+<span class="ln">  |                ++++     ++          ++          ++</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La función devuelve <b>una de las dos</b> referencias, y la firma no dice cuál. Sin saberlo, el compilador no puede comprobar que el resultado no vivirá más que su dueño. Hay que decirlo con una <b>anotación de lifetime</b> (<i>lifetime annotation</i>), un nombre con apóstrofo como <code>'a</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn la_mas_larga&lt;'a&gt;(a: &amp;'a str, b: &amp;'a str) -&gt; &amp;'a str {</span>
+<span class="ln">    if a.len() &gt;= b.len() { a } else { b }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Léelo así: «para algún lifetime <code>'a</code>, las dos entradas viven al menos <code>'a</code>, y la salida vive como mucho <code>'a</code>». En la práctica, <code>'a</code> será <b>el más corto de los dos</b>. Lo importante es esto: <b>una anotación no cambia cuánto vive nada.</b> No alarga ni acorta ningún valor. Solo <b>describe una relación</b> entre las referencias, y el compilador la usa para verificar que la relación se cumple en cada llamada. Es documentación que el compilador comprueba.</p><p>La mayoría de las veces no escribes lifetimes, porque el compilador aplica tres <b>reglas de elisión</b> (<i>lifetime elision</i>, omitir): las que completan casi todas las firmas sin que escribas nada. Son tres, y están en el libro oficial de Rust:</p><ol class="steps"><li><span>Cada referencia en los <b>parámetros</b> recibe su propio lifetime: <code>fn f(a: &amp;str, b: &amp;str)</code> se lee <code>fn f&lt;'a, 'b&gt;(a: &amp;'a str, b: &amp;'b str)</code>.</span></li><li><span>Si hay <b>exactamente un</b> lifetime de entrada, el resultado recibe ese: <code>fn primera_palabra(t: &amp;str) -&gt; &amp;str</code> es <code>fn primera_palabra&lt;'a&gt;(t: &amp;'a str) -&gt; &amp;'a str</code>.</span></li><li><span>Si hay varios, pero uno es <code>&amp;self</code> o <code>&amp;mut self</code> (un método), el resultado recibe el lifetime de <code>self</code>.</span></li></ol><p>Si después de las tres reglas queda alguna referencia sin lifetime, es el error <code>E0106</code> de arriba y hay que anotar a mano.</p></div><figure class="fig fig-esquema" id="05-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 516" style="min-width:740px" role="img" aria-label="Árbol de decisión de la elisión de lifetimes. Regla 1: cada referencia de entrada recibe su propio lifetime. Si hay un solo lifetime de entrada, la regla 2 se lo da al resultado, como en primera_palabra. Si no, y la función es un método con &amp;self o &amp;mut self, la regla 3 le da al resultado el lifetime de self. Si no se cumple ninguna, como en la_mas_larga con dos entradas, el compilador da el error E0106 y hay que escribir el lifetime a mano.">
+<defs>
+<marker id="f05d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f05d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f05d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f05d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f05d3-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f05d3-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-tra)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">ELISIÓN DE LIFETIMES: CÓMO DEDUCE EL COMPILADOR LO QUE NO ESCRIBES</text>
+<rect x="280" y="40" width="340" height="40" rx="10" class="caja" />
+<text x="450.0" y="64.0" class="t t-s" text-anchor="middle">Una función con &amp; en la firma y en el resultado</text>
+<rect x="280" y="108" width="340" height="44" rx="10" class="c-red" />
+<text x="450.0" y="126.0" class="t t-s" text-anchor="middle">Regla 1: cada &amp; de entrada recibe</text>
+<text x="450.0" y="142.0" class="t t-s" text-anchor="middle">su propio lifetime</text>
+<rect x="300" y="186" width="300" height="44" rx="10" class="caja" />
+<text x="450.0" y="212.0" class="t t-s" text-anchor="middle">¿Hay un solo lifetime de entrada?</text>
+<rect x="300" y="276" width="300" height="44" rx="10" class="caja" />
+<text x="450.0" y="302.0" class="t t-s" text-anchor="middle">¿Es un método con &amp;self o &amp;mut self?</text>
+<rect x="300" y="366" width="300" height="46" rx="10" class="c-apl" />
+<text x="450.0" y="385.0" class="t t-s" text-anchor="middle">No se puede deducir: error E0106</text>
+<text x="450.0" y="401.0" class="t t-s" text-anchor="middle">hay que escribir el lifetime</text>
+<path d="M450 80L450 106" class="ln" marker-end="url(#f05d3-a)" />
+<path d="M450 152L450 184" class="ln" marker-end="url(#f05d3-a)" />
+<path d="M450 230L450 274" class="ln" marker-end="url(#f05d3-a)" />
+<path d="M450 320L450 364" class="ln" marker-end="url(#f05d3-a)" />
+<text x="458" y="258" class="t t-xs t-m" text-anchor="start">no, hay varios</text>
+<text x="458" y="348" class="t t-xs t-m" text-anchor="start">no es método</text>
+<path d="M600 208L660 208" class="ln s-enl" marker-end="url(#f05d3-g)" />
+<text x="606" y="200" class="t t-xs k-enl" text-anchor="start">sí</text>
+<rect x="662" y="180" width="220" height="56" rx="10" class="c-enl" />
+<text x="772.0" y="204.0" class="t t-s" text-anchor="middle">Regla 2: el resultado recibe</text>
+<text x="772.0" y="220.0" class="t t-s" text-anchor="middle">ese lifetime</text>
+<text x="772" y="258" class="t t-xs t-mono" text-anchor="middle">fn primera_palabra(t: &amp;str) -&gt; &amp;str</text>
+<path d="M600 298L660 298" class="ln s-enl" marker-end="url(#f05d3-g)" />
+<text x="606" y="290" class="t t-xs k-enl" text-anchor="start">sí</text>
+<rect x="662" y="270" width="220" height="56" rx="10" class="c-enl" />
+<text x="772.0" y="294.0" class="t t-s" text-anchor="middle">Regla 3: el resultado recibe</text>
+<text x="772.0" y="310.0" class="t t-s" text-anchor="middle">el lifetime de self</text>
+<text x="772" y="348" class="t t-xs t-mono" text-anchor="middle">fn servicio(&amp;self) -&gt; &amp;str</text>
+<text x="450" y="436" class="t t-xs t-m" text-anchor="middle">Dos entradas y ninguna es self, como aquí:</text>
+<text x="450" y="456" class="t t-xs t-mono" text-anchor="middle">fn la_mas_larga(a: &amp;str, b: &amp;str) -&gt; &amp;str</text>
+<text x="450" y="478" class="t t-xs t-m" text-anchor="middle">Con el lifetime escrito sí compila:</text>
+<text x="450" y="498" class="t t-xs t-mono" text-anchor="middle">fn la_mas_larga&lt;&#x27;a&gt;(a: &amp;&#x27;a str, b: &amp;&#x27;a str) -&gt; &amp;&#x27;a str</text>
+</svg></div><figcaption><b>Cómo deduce el compilador los lifetimes.</b> Un árbol de decisión sobre una función con referencias en la firma y en el resultado. La regla 1 se aplica siempre. Si hay un solo lifetime de entrada, la regla 2 se lo da al resultado. Si no, y es un método con <code>&amp;self</code> o <code>&amp;mut self</code>, la regla 3 le da el de <code>self</code>. Si ninguna se cumple, error <code>E0106</code>: hay que escribir el lifetime, como en <code>la_mas_larga</code>.</figcaption></figure><div class="prose"><p>Una estructura que <b>guarda</b> una referencia también necesita nombrar su lifetime, porque el compilador tiene que saber de quién depende cada instancia. Es exactamente el caso de la <code>Linea</code> de Gonzalo, la pieza central del analizador:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">pub struct Linea&lt;'a&gt; {</span>
+<span class="ln">    pub hora: &amp;'a str,</span>
+<span class="ln">    pub nivel: Nivel,</span>
+<span class="ln">    pub servicio: &amp;'a str,</span>
+<span class="ln">    pub evento: Evento&lt;'a&gt;,</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">pub fn leer_linea(texto: &amp;str) -&gt; Result&lt;Linea&lt;'_&gt;, ErrorDeLinea&gt; { /* … */ }</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El <code>&lt;'a&gt;</code> dice: «una <code>Linea</code> toma prestado un texto, y no puede vivir más que ese texto». En la firma de <code>leer_linea</code> hay una sola entrada con referencia, así que la regla 2 conecta el resultado con ella. El <code>'_</code> es la forma de decir «el lifetime de siempre, deducido por elisión», que se escribe cuando el tipo lleva un parámetro de lifetime y no quieres nombrarlo. Compila porque el texto vive en el que llama, y <code>Linea</code> solo lo mira.</p><p>Hay un lifetime especial, <b><code>'static</code></b>, que significa «vive todo el programa». Los literales de texto (<code>"INFO"</code>) son <code>&amp;'static str</code>: están dentro del propio ejecutable y nunca se liberan. Por eso el error <code>FaltaCampo(&amp;'static str)</code> de la biblioteca puede llevar el nombre del campo sin pedir prestado nada a nadie.</p></div><figure class="fig fig-esquema" id="05-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 360" style="min-width:740px" role="img" aria-label="Una línea del registro dividida en sus campos y la estructura Linea que la toma prestada. La línea de texto 2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms está dibujada en segmentos. La hora, el servicio, el método y la ruta son slices &amp;&#x27;a str que apuntan al texto original sin copiarlo. El nivel (Nivel::Error), el estado 503 y los milisegundos 2003 ya son valores convertidos que no dependen del texto. Abajo a la derecha, dos barras de duración: la de texto es más larga y contiene a la de Linea, porque el lifetime &#x27;a no puede durar más que el texto; si el texto se suelta antes, el compilador da el error E0505.">
+<defs>
+<marker id="f05d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f05d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f05d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f05d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f05d4-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f05d4-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-tra)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">UNA LÍNEA DEL REGISTRO Y LA LINEA QUE LA TOMA PRESTADA</text>
+<text x="20" y="58" class="t t-xs t-m" text-anchor="start">texto (String, el dueño)</text>
+<rect x="20" y="66" width="275.0" height="34" rx="4" class="c-red" />
+<text x="157.5" y="88" class="t t-xs t-mono" text-anchor="middle">2026-11-27T19:40:02-05:00</text>
+<text x="157.5" y="116" class="t t-xs t-m" text-anchor="middle">hora</text>
+<rect x="306.0" y="66" width="55.0" height="34" rx="4" class="c-enl" />
+<text x="333.5" y="88" class="t t-xs t-mono" text-anchor="middle">ERROR</text>
+<text x="333.5" y="116" class="t t-xs t-m" text-anchor="middle">nivel</text>
+<rect x="372.0" y="66" width="77.0" height="34" rx="4" class="c-red" />
+<text x="410.5" y="88" class="t t-xs t-mono" text-anchor="middle">pedidos</text>
+<text x="410.5" y="116" class="t t-xs t-m" text-anchor="middle">servicio</text>
+<rect x="460.0" y="66" width="44.0" height="34" rx="4" class="c-red" />
+<text x="482.0" y="88" class="t t-xs t-mono" text-anchor="middle">POST</text>
+<text x="482.0" y="116" class="t t-xs t-m" text-anchor="middle">método</text>
+<rect x="515.0" y="66" width="165.0" height="34" rx="4" class="c-red" />
+<text x="597.5" y="88" class="t t-xs t-mono" text-anchor="middle">/api/v1/pedidos</text>
+<text x="597.5" y="116" class="t t-xs t-m" text-anchor="middle">ruta</text>
+<rect x="691.0" y="66" width="33.0" height="34" rx="4" class="c-enl" />
+<text x="707.5" y="88" class="t t-xs t-mono" text-anchor="middle">503</text>
+<text x="707.5" y="130" class="t t-xs t-m" text-anchor="middle">estado</text>
+<rect x="735.0" y="66" width="66.0" height="34" rx="4" class="c-enl" />
+<text x="768.0" y="88" class="t t-xs t-mono" text-anchor="middle">2003ms</text>
+<text x="768.0" y="116" class="t t-xs t-m" text-anchor="middle">ms</text>
+<rect x="20" y="148" width="16" height="14" rx="3" class="c-red" />
+<text x="42" y="160" class="t t-xs" text-anchor="start">&amp;&#x27;a str: apunta al texto, no lo copia</text>
+<rect x="330" y="148" width="16" height="14" rx="3" class="c-enl" />
+<text x="352" y="160" class="t t-xs" text-anchor="start">valor ya convertido (Nivel, u16, u32): no depende del texto</text>
+<rect x="20" y="180" width="400" height="160" rx="8" class="caja" />
+<text x="44" y="200" class="t t-xs t-mono" text-anchor="start">Linea&lt;&#x27;a&gt; {</text>
+<rect x="28" y="207" width="8" height="12" rx="2" class="c-red" />
+<text x="44" y="218" class="t t-xs t-mono" text-anchor="start">  hora:     &amp;&#x27;a str</text>
+<rect x="28" y="225" width="8" height="12" rx="2" class="c-enl" />
+<text x="44" y="236" class="t t-xs t-mono" text-anchor="start">  nivel:    Nivel</text>
+<rect x="28" y="243" width="8" height="12" rx="2" class="c-red" />
+<text x="44" y="254" class="t t-xs t-mono" text-anchor="start">  servicio: &amp;&#x27;a str</text>
+<text x="44" y="272" class="t t-xs t-mono" text-anchor="start">  evento:   Evento::Peticion {</text>
+<rect x="28" y="279" width="8" height="12" rx="2" class="c-red" />
+<text x="44" y="290" class="t t-xs t-mono" text-anchor="start">    metodo: &amp;&#x27;a str,  ruta: &amp;&#x27;a str,</text>
+<rect x="28" y="297" width="8" height="12" rx="2" class="c-enl" />
+<text x="44" y="308" class="t t-xs t-mono" text-anchor="start">    estado: u16 = 503,  ms: u32 = 2003</text>
+<text x="44" y="326" class="t t-xs t-mono" text-anchor="start">  } }</text>
+<text x="460" y="200" class="t t-xs t-m" text-anchor="start">CUÁNTO VIVE CADA UNO</text>
+<rect x="460" y="214" width="400" height="26" rx="5" class="c-fis" />
+<text x="470" y="232" class="t t-xs" text-anchor="start">texto vive aquí</text>
+<rect x="520" y="250" width="280" height="26" rx="5" class="c-red" />
+<text x="530" y="268" class="t t-xs" text-anchor="start">linea: Linea&lt;&#x27;a&gt; (puede ser más corta)</text>
+<text x="460" y="300" class="t t-s t-b" text-anchor="start">&#x27;a no puede durar más que texto.</text>
+<text x="460" y="320" class="t t-s k-warm" text-anchor="start">Si texto se suelta antes: E0505.</text>
+</svg></div><figcaption><b>Una línea del registro y la <code>Linea</code> que la toma prestada.</b> Arriba, el texto de una línea dividido en sus campos: en azul los <code>&amp;str</code> que apuntan al texto original (hora, servicio, método y ruta); en verde los valores ya convertidos que no dependen de él (el nivel, el estado 503 y los 2003 ms). Abajo, la estructura que los agrupa, y a la derecha, las barras de duración: el texto vive más que la <code>Linea</code>, y por eso el lifetime <code>'a</code> nunca la deja sobrevivirlo. Si el texto se suelta antes, el error es <code>E0505</code>.</figcaption></figure><div class="prose"><p>Hay una consecuencia práctica que conviene entender: mientras exista una <code>Linea</code>, <b>el texto de donde salió no puede soltarse ni modificarse</b>. Es el mismo préstamo de antes, solo que ahora vive dentro de una estructura:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0505]: cannot move out of `texto` because it is borrowed</span>
+<span class="ln"> --&gt; src/main.rs:6:10</span>
+<span class="ln">  |</span>
+<span class="ln">4 |     let texto = String::from("2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms");</span>
+<span class="ln">  |         ----- binding `texto` declared here</span>
+<span class="ln">5 |     let linea = leer_linea(&amp;texto).unwrap();</span>
+<span class="ln">  |                            ------ borrow of `texto` occurs here</span>
+<span class="ln">6 |     drop(texto);</span>
+<span class="ln">  |          ^^^^^ move out of `texto` occurs here</span>
+<span class="ln">7 |     println!("{}", linea.servicio);</span>
+<span class="ln">  |                    -------------- borrow later used here</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>(Ese <code>unwrap</code> es de un programa de prueba, no del proyecto: el estilo del analizador, que explica el <a href="https://aaramirez.github.io/rust/08-errores.html" target="_blank" rel="noopener">capítulo de errores</a>, no lo usa.) El laboratorio de la sección siguiente deja probarlo con las doce líneas del registro de muestra.</p></div></section>
+<section><h2>Slices</h2><div class="prose"><p>Un <b>slice</b> (<i>slice</i>, rebanada) es una <b>vista sobre una porción contigua</b> de datos que son de otro: un trozo de un texto, de un <code>Vec</code> o de un arreglo. No es dueño de nada, y no copia nada. Los dos que más verás:</p><ul><li><b><code>&amp;str</code></b>, un slice de texto. Es lo que son los literales y lo que devuelven <code>split_whitespace</code>, <code>split_once</code> o <code>trim</code>.</li><li><b><code>&amp;[T]</code></b>, un slice de una lista de elementos de tipo <code>T</code>. Una función que acepta <code>&amp;[String]</code> funciona igual con un <code>Vec&lt;String&gt;</code>, un arreglo o un trozo.</li></ul><p>Se crean con un rango sobre un dueño:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let linea = String::from("ERROR pedidos");</span>
+<span class="ln">let nivel: &amp;str = &amp;linea[0..5];     // "ERROR"</span>
+<span class="ln">let servicio: &amp;str = &amp;linea[6..];   // "pedidos"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Por dentro, un slice son <b>dos números</b>: un puntero al primer byte y una longitud. Por eso mide 16 bytes en un sistema de 64 bits (lo medimos con <code>size_of</code>: 16), sin importar si apunta a 5 bytes o a 5 millones. Un <code>String</code>, en cambio, guarda además su <b>capacidad</b>: puntero, longitud y capacidad, tres números. El <code>&amp;str</code> que se obtiene de un <code>String</code> apunta <i>dentro</i> del bloque del <code>String</code>, sin tocarlo.</p></div><figure class="fig fig-esquema" id="05-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 316" style="min-width:740px" role="img" aria-label="Cómo se ven en memoria una String y dos slices. Arriba, en el montículo, 13 casillas con el texto ERROR pedidos, todas usadas. Abajo, en la pila, la String guarda un puntero al inicio, una longitud de 13 y una capacidad de 13 (no sobra ninguna casilla). Los slices nivel y servicio no copian nada: nivel es un puntero al byte 0 con longitud 5, y servicio es un puntero al byte 6 con longitud 7. Ambos apuntan al mismo texto.">
+<defs>
+<marker id="f05d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f05d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f05d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f05d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f05d5-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f05d5-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-tra)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">UN SLICE ES UN PUNTERO Y UNA LONGITUD, SIN COPIAR NADA</text>
+<text x="20" y="40" class="t t-xs t-m" text-anchor="start">MONTÍCULO</text>
+<rect x="260" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="276.0" y="73" class="t t-mono" text-anchor="middle">E</text>
+<text x="276.0" y="44" class="t t-xs t-m" text-anchor="middle">0</text>
+<rect x="294" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="310.0" y="73" class="t t-mono" text-anchor="middle">R</text>
+<text x="310.0" y="44" class="t t-xs t-m" text-anchor="middle">1</text>
+<rect x="328" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="344.0" y="73" class="t t-mono" text-anchor="middle">R</text>
+<text x="344.0" y="44" class="t t-xs t-m" text-anchor="middle">2</text>
+<rect x="362" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="378.0" y="73" class="t t-mono" text-anchor="middle">O</text>
+<text x="378.0" y="44" class="t t-xs t-m" text-anchor="middle">3</text>
+<rect x="396" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="412.0" y="73" class="t t-mono" text-anchor="middle">R</text>
+<text x="412.0" y="44" class="t t-xs t-m" text-anchor="middle">4</text>
+<rect x="430" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="446.0" y="73" class="t t-mono" text-anchor="middle">␣</text>
+<text x="446.0" y="44" class="t t-xs t-m" text-anchor="middle">5</text>
+<rect x="464" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="480.0" y="73" class="t t-mono" text-anchor="middle">p</text>
+<text x="480.0" y="44" class="t t-xs t-m" text-anchor="middle">6</text>
+<rect x="498" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="514.0" y="73" class="t t-mono" text-anchor="middle">e</text>
+<text x="514.0" y="44" class="t t-xs t-m" text-anchor="middle">7</text>
+<rect x="532" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="548.0" y="73" class="t t-mono" text-anchor="middle">d</text>
+<text x="548.0" y="44" class="t t-xs t-m" text-anchor="middle">8</text>
+<rect x="566" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="582.0" y="73" class="t t-mono" text-anchor="middle">i</text>
+<text x="582.0" y="44" class="t t-xs t-m" text-anchor="middle">9</text>
+<rect x="600" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="616.0" y="73" class="t t-mono" text-anchor="middle">d</text>
+<text x="616.0" y="44" class="t t-xs t-m" text-anchor="middle">10</text>
+<rect x="634" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="650.0" y="73" class="t t-mono" text-anchor="middle">o</text>
+<text x="650.0" y="44" class="t t-xs t-m" text-anchor="middle">11</text>
+<rect x="668" y="50" width="32" height="34" rx="4" class="c-fis" />
+<text x="684.0" y="73" class="t t-mono" text-anchor="middle">s</text>
+<text x="684.0" y="44" class="t t-xs t-m" text-anchor="middle">12</text>
+<text x="712" y="73" class="t t-xs t-m" text-anchor="start">len = cap = 13</text>
+<path d="M260 112V118H428V112" class="ln s-red" style="stroke-width:2"/>
+<path d="M464 112V118H700V112" class="ln s-red" style="stroke-width:2"/>
+<text x="20" y="204" class="t t-xs t-m" text-anchor="start">PILA</text>
+<rect x="240" y="214" width="190" height="62" rx="8" class="c-red" />
+<text x="335" y="232" class="t t-s t-b t-mono" text-anchor="middle">nivel: &amp;str</text>
+<rect x="250" y="242" width="80" height="26" rx="5" class="caja" />
+<rect x="338" y="242" width="80" height="26" rx="5" class="caja" />
+<text x="290" y="259" class="t t-xs t-mono" text-anchor="middle">ptr 0</text>
+<text x="378" y="259" class="t t-xs t-mono" text-anchor="middle">len 5</text>
+<path d="M290 242L304.0 122" class="ln s-red" marker-end="url(#f05d5-r)" style="stroke-width:2"/>
+<rect x="490" y="214" width="190" height="62" rx="8" class="c-red" />
+<text x="585" y="232" class="t t-s t-b t-mono" text-anchor="middle">servicio: &amp;str</text>
+<rect x="500" y="242" width="80" height="26" rx="5" class="caja" />
+<rect x="588" y="242" width="80" height="26" rx="5" class="caja" />
+<text x="540" y="259" class="t t-xs t-mono" text-anchor="middle">ptr 6</text>
+<text x="628" y="259" class="t t-xs t-mono" text-anchor="middle">len 7</text>
+<path d="M540 242L474 122" class="ln s-red" marker-end="url(#f05d5-r)" style="stroke-width:2"/>
+<rect x="20" y="214" width="190" height="62" rx="8" class="c-fis" />
+<text x="115" y="232" class="t t-s t-b t-mono" text-anchor="middle">linea: String</text>
+<rect x="30" y="242" width="54" height="26" rx="5" class="caja" />
+<rect x="88" y="242" width="54" height="26" rx="5" class="caja" />
+<rect x="146" y="242" width="54" height="26" rx="5" class="caja" />
+<text x="57" y="259" class="t t-xs t-mono" text-anchor="middle">ptr</text>
+<text x="115" y="259" class="t t-xs t-mono" text-anchor="middle">len 13</text>
+<text x="173" y="259" class="t t-xs t-mono" text-anchor="middle">cap 13</text>
+<path d="M57 242V67H257" class="ln s-fis" marker-end="url(#f05d5-o)" style="stroke-width:2;stroke-dasharray:5 4"/>
+<text x="20" y="296" class="t t-s t-m" text-anchor="start">El slice no es dueño: la memoria sigue siendo de la String, y se libera cuando ella sale de alcance.</text>
+</svg></div><figcaption><b>Un slice es un puntero y una longitud.</b> Arriba, en el montículo, 13 casillas con <code>ERROR pedidos</code>. Abajo, la <code>String</code> guarda puntero, longitud 13 y capacidad 13 (la que crea <code>String::from</code>: justa, sin casillas libres), y es la dueña del bloque. Los slices <code>nivel</code> (puntero al byte 0, longitud 5) y <code>servicio</code> (puntero al byte 6, longitud 7) apuntan al mismo bloque: no copian nada, y no son dueños.</figcaption></figure><div class="prose"><p>Hay dos detalles que conviene saber. Primero, los índices de un <code>&amp;str</code> son <b>bytes</b>, no letras, y el texto está en <b>UTF-8</b> (<i>Unicode Transformation Format</i>, una codificación de texto que usa de 1 a 4 bytes por carácter): una letra como la <code>é</code> de «réplica» ocupa 2 bytes. Cortar por la mitad de una letra no es un error de compilación, sino un <b>pánico</b> (<i>panic</i>, la parada de emergencia de un programa en Rust) al ejecutar: <code>end byte index 2 is not a char boundary; it is inside 'é' (bytes 1..3 of string)</code>. Casi siempre los slices se obtienen con funciones que respetan las letras (<code>split_once</code>, <code>trim</code>, <code>strip_suffix</code>), no con números a mano. Segundo, un <code>&amp;String</code> se convierte solo en <code>&amp;str</code> cuando una función lo pide (es una <i>conversión por desreferencia</i>): por eso las funciones reciben <code>&amp;str</code> y aceptan las dos cosas, y por eso <code>leer_linea(&amp;texto)</code> funciona con un <code>String</code>.</p><p>Las funciones del analizador las usan todo el tiempo. La que separa la primera palabra del resto de una línea devuelve <b>dos slices</b>, sin reservar nada:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn partir(texto: &amp;str) -&gt; (&amp;str, &amp;str) {</span>
+<span class="ln">    match texto.split_once(' ') {</span>
+<span class="ln">        Some((a, b)) =&gt; (a, b.trim_start()),</span>
+<span class="ln">        None =&gt; (texto, ""),</span>
+<span class="ln">    }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y la prueba de la biblioteca lo comprueba midiendo direcciones de memoria: el texto del servicio empieza exactamente 31 bytes después del inicio del texto original.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">#[test]</span>
+<span class="ln">fn no_copia_el_texto() {</span>
+<span class="ln">    let texto = String::from("2026-11-27T19:39:58-05:00 INFO pedidos GET /api/v1/pedidos 200 41ms");</span>
+<span class="ln">    let l = leer_linea(&amp;texto).unwrap();</span>
+<span class="ln">    let inicio = texto.as_ptr() as usize;</span>
+<span class="ln">    assert_eq!(l.servicio.as_ptr() as usize - inicio, 31);</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El programa <code>cap05_slices</code> hace lo mismo con la quinta línea del registro (el 503 de las 19:40:02) y muestra, por cada campo, el desplazamiento y la longitud. Mide además cuánto costaría copiar: las 12 líneas de la muestra necesitarían <b>46 bloques nuevos</b> de memoria con <code>String</code>; con slices, ninguno. Con el registro completo de la noche (180.000 peticiones, cuatro campos de texto cada una, más los mensajes) serían unos 720.000.</p></div><div class="lab" id="05-lab-3"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El analizador sin copias: corta cada línea del registro en slices <code>&amp;str</code> y mira que todas apuntan al mismo texto</h3></div><p class="hint">Elige una de las 12 líneas de <code>registros/muestra.log</code>. El laboratorio la corta igual que <code>leer_linea</code> y muestra, en bytes, dónde empieza y cuánto mide cada campo: el desplazamiento dentro del archivo es el puntero del slice. Cambia «Cómo se guardan los campos» a <code>String</code> para ver que cada campo de texto pasa a ser un bloque nuevo, con su copia. Y pulsa «Soltar el texto original»: con slices el compilador lo rechaza (<code>E0505</code>), con copias es inofensivo. Los desplazamientos salen del archivo real, medidos en UTF-8 (en la línea 4, la <code>é</code> de «réplica» pesa 2 bytes).</p><style>
+[id="05-lab-3"] .r5l3-svg{width:100%;max-width:640px;display:block;height:auto;margin:0 auto;font-family:var(--f-display)}
+[id="05-lab-3"] .r5l3-svg text{fill:var(--muted);font-size:10.5px}
+[id="05-lab-3"] .r5l3-svg .r5l3-m{font-family:var(--f-mono);fill:var(--ink)}
+[id="05-lab-3"] .r5l3-svg .r5l3-t{fill:var(--ink);font-weight:700}
+[id="05-lab-3"] .r5l3-datos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
+[id="05-lab-3"] .r5l3-dato{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;display:grid;gap:2px;min-width:0}
+[id="05-lab-3"] .r5l3-dato b{font:700 1.15rem var(--f-display);color:var(--accent);font-variant-numeric:tabular-nums}
+[id="05-lab-3"] .r5l3-dato span{font:500 .72rem var(--f-display);color:var(--muted)}
+[id="05-lab-3"] .r5l3-dato.r5l3-bien b{color:var(--good)}
+[id="05-lab-3"] .r5l3-dato.r5l3-mal b{color:var(--warm)}
+[id="05-lab-3"] .r5l3-tabla{width:100%;border-collapse:collapse;font:500 .76rem var(--f-mono);font-variant-ligatures:none}
+[id="05-lab-3"] .r5l3-tabla th{font:700 .64rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+[id="05-lab-3"] .r5l3-tabla td{padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+[id="05-lab-3"] .r5l3-env{overflow-x:auto;max-width:100%}
+[id="05-lab-3"] .readout.texto{display:block;line-height:1.55}
+[id="05-lab-3"] .r5l3-err{font:500 .72rem/1.5 var(--f-mono);font-variant-ligatures:none;background:var(--paper);border-radius:8px;padding:8px 12px;margin:0;white-space:pre;overflow-x:auto}
+</style>
+<div class="opciones">
+  <label>Línea del registro
+    <select id="r5l3-lin" aria-label="Línea del registro"></select></label>
+  <label>Cómo se guardan los campos
+    <select id="r5l3-modo" aria-label="Cómo se guardan los campos">
+      <option value="s">Slices &amp;str: sin copias (la biblioteca)</option>
+      <option value="c">String: una copia por campo</option>
+    </select></label>
+</div>
+<div class="btns">
+  <button type="button" id="r5l3-soltar">Soltar el texto original (drop)</button>
+  <button type="button" id="r5l3-rein">Reiniciar</button>
+</div>
+<svg class="r5l3-svg" id="r5l3-svg" viewBox="0 0 640 200" role="img" aria-label="La línea elegida dentro del archivo y sus campos"></svg>
+<div class="r5l3-env"><table class="r5l3-tabla" id="r5l3-tab"><thead><tr><th>Campo</th><th>Tipo</th><th>Dónde está</th><th>Bytes</th></tr></thead><tbody></tbody></table></div>
+<div class="r5l3-datos">
+  <div class="r5l3-dato" id="r5l3-d1"><b>—</b><span>bloques nuevos en el montículo (esta línea)</span></div>
+  <div class="r5l3-dato" id="r5l3-d2"><b>—</b><span>bytes copiados (esta línea)</span></div>
+  <div class="r5l3-dato" id="r5l3-d3"><b>—</b><span>las 12 líneas: bloques nuevos</span></div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r5l3-out"></span></div>
+<pre class="r5l3-err" id="r5l3-err" aria-label="Mensaje del compilador"></pre></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mide con tu computadora si el analizador copia el texto</h3></div><p>Necesitas Rust (lo instala el <a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">capítulo 3</a>) y el proyecto <code>analizador-rs</code>, que se descarga de <a href="https://aaramirez.github.io/rust/analizador-rs.zip" target="_blank" rel="noopener">analizador-rs.zip</a> y se descomprime. Los comandos se corren desde la carpeta del proyecto (la que tiene <code>Cargo.toml</code>). La primera vez, <code>cargo</code> baja de internet las dependencias de los ejemplos, y tarda unos minutos.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap05_slices</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap05_prestamos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo test no_copia</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre <code>cap05_slices</code>. Anota el desplazamiento de <code>servicio</code> (es 326) y compruébalo: la línea 5 empieza en el byte 294, y <code>servicio</code> está 32 bytes después, tras la hora, el espacio, <code>ERROR</code> y otro espacio.</span></li><li><span>Abre <code>examples/cap05_slices.rs</code> y cambia <code>nth(4)</code> por <code>nth(3)</code> (la línea del aviso de la réplica 9). Corre otra vez. ¿Qué campos salen ahora, y por qué?</span></li><li><span>Corre <code>cap05_prestamos</code> y lee su código: busca dónde hay dos lectores a la vez y dónde un escritor. Agrega al final de <code>main</code>, después del <code>if let</code>, la línea <code>let otra = &amp;mut lineas;</code> seguida de <code>println!("{:?}", lineas);</code> y una última <code>otra.push(String::new());</code>. Corre y lee el error.</span></li><li><span>Corre <code>cargo test no_copia</code>: es la prueba de la biblioteca que mide los 31 bytes.</span></li></ol><p><b>Qué observar:</b> <code>servicio</code> vale 326 porque es un puntero <b>dentro</b> del texto original: nadie copió nada. En la línea 4 (un mensaje), la <code>é</code> de «réplica» pesa 2 bytes, y por eso el mensaje mide más bytes que letras. En el paso 2 solo salen <code>hora</code> y <code>servicio</code>, porque esa línea es un mensaje y no una petición: no tiene método ni ruta. El paso 3 da <code>E0502</code>: la última línea necesita <code>lineas</code> mientras <code>otra</code> sigue viva. La prueba del paso 4 pasa en una fracción de segundo.</p></div></section>
+<section><h2>Punteros inteligentes: <code>Box</code>, <code>Rc</code> y <code>RefCell</code></h2><div class="prose"><p>Las referencias cubren la mayoría de los casos, pero no todos: hay valores que necesitan vivir en el montículo con un tamaño que se decide al ejecutar, valores que <b>dos dueños</b> necesitan a la vez y valores que hay que modificar aunque solo haya referencias de lectura. Para eso la biblioteca estándar ofrece <b>punteros inteligentes</b> (<i>smart pointers</i>): estructuras que se comportan como una referencia pero además <b>son dueñas</b> de lo que apuntan, y lo liberan al salir de alcance. Los tres básicos son <code>Box</code>, <code>Rc</code> y <code>RefCell</code>.</p></div><figure class="fig fig-arquitectura" id="05-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 352" style="min-width:740px" role="img" aria-label="Tres punteros inteligentes. Box: un solo dueño en la pila (b) con el valor en el montículo, se libera cuando b sale de alcance, y sirve para tipos que se contienen a sí mismos. Rc: tres dueños (a, b, c) apuntan a un bloque del montículo que guarda el contador de referencias fuertes (3) y débiles (1) junto con el valor; un Weak apunta al bloque sin mantenerlo vivo, y el valor se libera cuando los fuertes llegan a cero. RefCell: un valor con una marca de préstamo (libre, lectores o un escritor) que se comprueba al ejecutar; si se rompe la regla el programa entra en pánico en lugar de dar un error de compilación.">
+<defs>
+<marker id="f05d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f05d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f05d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f05d6-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f05d6-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-fis)"/></marker>
+<marker id="f05d6-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-tra)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start">TRES PUNTEROS INTELIGENTES, TRES PROBLEMAS</text>
+<rect x="20" y="36" width="270" height="300" rx="10" class="caja" />
+<text x="155" y="60" class="t t-b t-mono" text-anchor="middle">Box&lt;T&gt;</text>
+<text x="155" y="78" class="t t-xs t-m" text-anchor="middle">un solo dueño, el valor va al montículo</text>
+<text x="40" y="118" class="t t-xs t-m" text-anchor="start">PILA</text>
+<rect x="40" y="126" width="90" height="40" rx="7" class="c-enl" />
+<text x="85" y="151" class="t t-s t-mono" text-anchor="middle">b: Box</text>
+<text x="200" y="118" class="t t-xs t-m" text-anchor="start">MONTÍCULO</text>
+<rect x="190" y="126" width="80" height="40" rx="7" class="c-fis" />
+<text x="230" y="151" class="t t-s t-mono" text-anchor="middle">valor</text>
+<path d="M130 146L188 146" class="ln s-enl" marker-end="url(#f05d6-g)" style="stroke-width:2"/>
+<text x="155" y="210" class="t t-s" text-anchor="middle">Sirve para tipos que se contienen</text>
+<text x="155" y="228" class="t t-s" text-anchor="middle">a sí mismos (el filtro del analizador)</text>
+<text x="155" y="246" class="t t-s" text-anchor="middle">o valores grandes que no se quieren</text>
+<text x="155" y="264" class="t t-s" text-anchor="middle">copiar al moverlos.</text>
+<text x="155" y="308" class="t t-s t-b" text-anchor="middle">Se libera cuando b sale de alcance.</text>
+<rect x="315" y="36" width="270" height="300" rx="10" class="caja" />
+<text x="450" y="60" class="t t-b t-mono" text-anchor="middle">Rc&lt;T&gt;</text>
+<text x="450" y="78" class="t t-xs t-m" text-anchor="middle">varios dueños, con un contador</text>
+<rect x="332" y="98" width="80" height="34" rx="7" class="c-enl" />
+<text x="372" y="119" class="t t-s t-mono" text-anchor="middle">a: Rc</text>
+<path d="M412 115L468 154.75" class="ln s-enl" marker-end="url(#f05d6-g)" style="stroke-width:2"/>
+<rect x="332" y="144" width="80" height="34" rx="7" class="c-enl" />
+<text x="372" y="165" class="t t-s t-mono" text-anchor="middle">b: Rc</text>
+<path d="M412 161L468 166.25" class="ln s-enl" marker-end="url(#f05d6-g)" style="stroke-width:2"/>
+<rect x="332" y="190" width="80" height="34" rx="7" class="c-enl" />
+<text x="372" y="211" class="t t-s t-mono" text-anchor="middle">c: Rc</text>
+<path d="M412 207L468 177.75" class="ln s-enl" marker-end="url(#f05d6-g)" style="stroke-width:2"/>
+<rect x="470" y="140" width="100" height="78" rx="8" class="c-tra" />
+<text x="520" y="160" class="t t-xs t-mono" text-anchor="middle">fuertes: 3</text>
+<text x="520" y="178" class="t t-xs t-mono" text-anchor="middle">débiles: 1</text>
+<rect x="480" y="188" width="80" height="22" rx="5" class="caja" />
+<text x="520" y="203" class="t t-xs t-mono" text-anchor="middle">valor</text>
+<rect x="332" y="244" width="80" height="34" rx="7" class="caja" />
+<text x="372" y="265" class="t t-s t-mono" text-anchor="middle">w: Weak</text>
+<path d="M412 261H444V222" class="ln s-tra" marker-end="url(#f05d6-p)" style="stroke-width:2;stroke-dasharray:5 4"/>
+<path d="M444 222L520 218" class="ln s-tra" style="stroke-width:2;stroke-dasharray:5 4"/>
+<text x="450" y="308" class="t t-s t-b" text-anchor="middle">Se libera cuando los fuertes llegan a 0.</text>
+<text x="450" y="326" class="t t-xs t-m" text-anchor="middle">Weak no mantiene vivo el valor.</text>
+<rect x="610" y="36" width="270" height="300" rx="10" class="caja" />
+<text x="745" y="60" class="t t-b t-mono" text-anchor="middle">RefCell&lt;T&gt;</text>
+<text x="745" y="78" class="t t-xs t-m" text-anchor="middle">préstamos comprobados al ejecutar</text>
+<rect x="728" y="104" width="138" height="104" rx="8" class="c-fis" />
+<text x="797" y="124" class="t t-xs" text-anchor="middle">marca de préstamo:</text>
+<text x="797" y="140" class="t t-xs" text-anchor="middle">libre, N lectores</text>
+<text x="797" y="156" class="t t-xs" text-anchor="middle">o 1 escritor</text>
+<rect x="744" y="170" width="106" height="26" rx="5" class="caja" />
+<text x="797" y="188" class="t t-xs t-mono" text-anchor="middle">valor</text>
+<rect x="626" y="112" width="80" height="30" rx="6" class="c-red" />
+<text x="666" y="131" class="t t-xs t-mono" text-anchor="middle">.borrow()</text>
+<rect x="626" y="164" width="84" height="30" rx="6" class="c-fis" />
+<text x="668" y="183" class="t t-xs t-mono" text-anchor="middle">.borrow_mut()</text>
+<path d="M706 127L726 130" class="ln s-red" marker-end="url(#f05d6-r)" />
+<path d="M710 179L726 179" class="ln s-fis" marker-end="url(#f05d6-o)" />
+<text x="745" y="226" class="t t-s" text-anchor="middle">Si la regla se rompe, no hay error</text>
+<text x="745" y="244" class="t t-s" text-anchor="middle">de compilación: el programa</text>
+<text x="745" y="262" class="t t-s" text-anchor="middle">entra en pánico al correr.</text>
+<text x="745" y="308" class="t t-s t-b" text-anchor="middle">Mutación interior, un solo hilo.</text>
+</svg></div><figcaption><b>Tres punteros inteligentes, tres problemas.</b> A la izquierda, <code>Box&lt;T&gt;</code>: un solo dueño en la pila, con el valor en el montículo. En el centro, <code>Rc&lt;T&gt;</code>: varios dueños apuntan a un bloque que guarda un contador de dueños (fuertes) y de observadores (débiles); un <code>Weak</code> mira sin mantener vivo el valor. A la derecha, <code>RefCell&lt;T&gt;</code>: el valor lleva una marca de préstamo que se comprueba al ejecutar, no al compilar.</figcaption></figure><div class="prose"><p><b><code>Box&lt;T&gt;</code></b> (<i>box</i>, caja) es el más simple: pone un valor en el montículo y deja en la pila solo un puntero (8 bytes en 64 bits). Tiene un solo dueño, y cuando ese dueño sale de alcance, libera el bloque. Se usa para <b>tipos que se contienen a sí mismos</b>, que sin indirección tendrían tamaño infinito. El filtro de líneas de Gonzalo, que combina condiciones con «y» y «no», es un ejemplo:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">enum Condicion {</span>
+<span class="ln">    EstadoDesde(u16),</span>
+<span class="ln">    MasLentaQue(u32),</span>
+<span class="ln">    Y(Box&lt;Condicion&gt;, Box&lt;Condicion&gt;),</span>
+<span class="ln">    No(Box&lt;Condicion&gt;),</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Sin los <code>Box</code>, el compilador responde <code>E0072</code>: «el tipo recursivo <code>Condicion</code> tiene tamaño infinito» y sugiere la solución, insertar un <code>Box</code>. Con ellos, una <code>Condicion</code> mide 24 bytes (lo medimos), porque cada <code>Box</code> pesa solo 8. Hablaremos de este tipo <code>enum</code> con detalle en el <a href="https://aaramirez.github.io/rust/06-structs-y-enums.html" target="_blank" rel="noopener">capítulo siguiente</a>.</p><p><b><code>Rc&lt;T&gt;</code></b> (<i>reference counted</i>, de conteo de referencias) permite <b>varios dueños</b> de un mismo valor. Guarda el valor en el montículo con un <b>contador</b>: <code>Rc::clone(&amp;a)</code> no copia el valor, solo suma 1 al contador y entrega otro dueño; cuando un dueño sale de alcance, resta 1; cuando el contador llega a 0, el valor se libera. Es la estrategia que usan Python (con un recolector de ciclos de apoyo) y Swift para su memoria (capítulo <a href="https://aaramirez.github.io/rust/02-memoria.html" target="_blank" rel="noopener">Por qué Rust no necesita recolector</a>); en Rust es <b>opcional</b>, para lo que de verdad es compartido, y se nota porque escribes <code>Rc::clone</code>.</p><p>Dos cosas importantes. Primero, un <code>Rc</code> solo da acceso de <b>lectura</b>: <code>a.push('y')</code> sobre un <code>Rc&lt;String&gt;</code> da el error <code>E0596</code>. Segundo, no es seguro entre hilos: enviar un <code>Rc</code> a otro hilo da <code>E0277</code> («<code>Rc&lt;i32&gt;</code> cannot be sent between threads safely»), y su versión para hilos, <code>Arc</code>, es el tema del <a href="https://aaramirez.github.io/rust/09-concurrencia.html" target="_blank" rel="noopener">capítulo 9</a>.</p><p>Un <code>Rc</code> tiene dos contadores. Los <b>fuertes</b> (<i>strong</i>) mantienen vivo el valor. Los <b>débiles</b> (<i>weak</i>, creados con <code>Rc::downgrade</code>) no: un <code>Weak</code> permite <i>preguntar</i> si el valor sigue ahí con <code>upgrade()</code>, que devuelve <code>Some(Rc)</code> o <code>None</code>. Sirven para estructuras con ciclos, como un árbol donde el hijo apunta al padre: si el hijo tuviera un <code>Rc</code> fuerte al padre y el padre uno al hijo, ninguno llegaría nunca a 0 y la memoria quedaría <b>filtrada</b> (<i>leaked</i>): Rust no lo considera un error de seguridad, pero es una pérdida de memoria real.</p></div><div class="lab" id="05-lab-4"><div class="lab-title"><span class="tag">Laboratorio</span><h3><code>Rc</code> animado: clona y suelta referencias y mira el contador</h3></div><p class="hint">Pulsa «Rc::clone» para sumar dueños, «Rc::downgrade» para crear un <code>Weak</code> y haz clic en una variable de la pila para soltarla (<code>drop</code>). El bloque del montículo muestra el contador de fuertes y el de débiles. Suelta todos los dueños fuertes: el valor se libera con la línea del programa que lo hizo. Con un <code>Weak</code> vivo, <code>upgrade()</code> devuelve <code>None</code> después de eso. A la izquierda se va escribiendo el programa con tus acciones.</p><style>
+[id="05-lab-4"] .r5l4-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:12px;align-items:start}
+@media (max-width:640px){[id="05-lab-4"] .r5l4-grid{grid-template-columns:1fr}}
+[id="05-lab-4"] .r5l4-cod{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:auto;padding:6px 0;height:232px}
+[id="05-lab-4"] .r5l4-fila{display:flex;align-items:center;min-height:22px;white-space:pre;font:500 .74rem var(--f-mono);font-variant-ligatures:none;color:var(--ink);border-left:3px solid transparent;min-width:max-content;padding-right:10px}
+[id="05-lab-4"] .r5l4-fila i{font-style:normal;display:inline-block;width:1.8em;text-align:right;color:var(--muted);margin-right:.8em;flex:none}
+[id="05-lab-4"] .r5l4-fila.r5l4-cur{background:var(--accent-soft);border-left-color:var(--accent)}
+[id="05-lab-4"] .r5l4-fila em{font-style:normal;color:var(--muted);margin-left:1em}
+[id="05-lab-4"] .r5l4-mem{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:34px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:232px}
+[id="05-lab-4"] .r5l4-col h4{margin:0 0 8px;font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+[id="05-lab-4"] .r5l4-var{display:flex;width:100%;justify-content:space-between;gap:8px;border:1.5px solid var(--good);border-radius:6px;background:var(--good-soft);padding:5px 8px;margin-bottom:6px;font:500 .72rem var(--f-mono);font-variant-ligatures:none;color:var(--ink);cursor:pointer;text-align:left;min-width:0}
+[id="05-lab-4"] .r5l4-var b{font-weight:700}
+[id="05-lab-4"] .r5l4-var span{color:var(--muted)}
+[id="05-lab-4"] .r5l4-var.r5l4-w{border-color:var(--accent);background:var(--accent-soft);border-style:dashed}
+[id="05-lab-4"] .r5l4-var.r5l4-x{opacity:.4;text-decoration:line-through;cursor:default;border-style:dashed;background:var(--paper)}
+[id="05-lab-4"] .r5l4-var:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[id="05-lab-4"] .r5l4-bloque{border:2px solid var(--good);background:var(--good-soft);border-radius:10px;padding:8px 10px;font:500 .74rem var(--f-mono);font-variant-ligatures:none;transition:opacity .4s}
+[id="05-lab-4"] .r5l4-bloque .r5l4-cont{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+[id="05-lab-4"] .r5l4-bloque .r5l4-cont b{font:700 1.1rem var(--f-display);font-variant-numeric:tabular-nums;color:var(--ink)}
+[id="05-lab-4"] .r5l4-bloque .r5l4-cont span{font:600 .66rem var(--f-display);color:var(--muted);display:block}
+[id="05-lab-4"] .r5l4-bloque .r5l4-val{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+[id="05-lab-4"] .r5l4-bloque.r5l4-muerto{border-color:var(--warm);background:var(--warm-soft)}
+[id="05-lab-4"] .r5l4-bloque.r5l4-muerto .r5l4-val{opacity:.4;text-decoration:line-through}
+[id="05-lab-4"] .r5l4-bloque.r5l4-fuera{opacity:.3;border-style:dashed}
+[id="05-lab-4"] .r5l4-bloque small{display:block;font:600 .64rem var(--f-display);color:var(--muted);margin-top:6px}
+[id="05-lab-4"] .r5l4-fl{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+[id="05-lab-4"] .readout.texto{display:block;line-height:1.55}
+[id="05-lab-4"] .r5l4-sel{display:inline-flex;gap:6px;align-items:center}
+</style>
+<div class="btns" role="group" aria-label="Acciones">
+  <button type="button" id="r5l4-clon" class="primary">Rc::clone: un dueño más</button>
+  <button type="button" id="r5l4-deb">Rc::downgrade: un Weak</button>
+  <button type="button" id="r5l4-up">upgrade() del Weak</button>
+  <button type="button" id="r5l4-rein">Reiniciar</button>
+</div>
+<p class="hint" style="margin:0;font-size:.85rem;color:var(--muted)">Haz clic en una variable de la pila para soltarla (<code>drop</code>). Las clonaciones parten de un dueño que siga vivo.</p>
+<div class="r5l4-grid">
+  <div class="r5l4-cod" id="r5l4-cod" tabindex="0" aria-label="Programa que va escribiendo tus acciones"></div>
+  <div class="r5l4-mem" id="r5l4-mem">
+    <div class="r5l4-col"><h4>Pila</h4><div id="r5l4-pila"></div></div>
+    <div class="r5l4-col"><h4>Montículo</h4><div id="r5l4-mont"></div></div>
+    <svg class="r5l4-fl" id="r5l4-fl" aria-hidden="true"></svg>
+  </div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r5l4-out"></span></div></div><div class="prose"><p><b><code>RefCell&lt;T&gt;</code></b> resuelve el caso opuesto: modificar un valor aunque solo haya referencias de lectura (se llama <b>mutabilidad interior</b>, <i>interior mutability</i>). No <i>salta</i> la regla de «muchos lectores o un escritor»: la <b>comprueba al ejecutar</b> en lugar de al compilar. <code>borrow()</code> entrega un lector y <code>borrow_mut()</code> un escritor; el <code>RefCell</code> cuenta cuántos hay, y si se rompe la regla el programa entra en <b>pánico</b> (<code>RefCell already borrowed</code>) en vez de dar un error de compilación. Existe <code>try_borrow_mut()</code>, que devuelve un <code>Result</code> en lugar de entrar en pánico.</p><p>Se combinan: <code>Rc&lt;RefCell&lt;T&gt;&gt;</code> es un valor con varios dueños <b>y</b> modificable, en un solo hilo. Es la solución tentadora, y por eso la sección siguiente aconseja no ir directo a ella.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mira el contador de <code>Rc</code> y el choque de un <code>RefCell</code></h3></div><p>Desde la carpeta del proyecto <code>analizador-rs</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap05_rc</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap05_box</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre <code>cap05_rc</code> y sigue los contadores: sube a 4 cuando hay tres peticiones y baja a 1 al soltarlas.</span></li><li><span>Abre <code>examples/cap05_rc.rs</code> y pon en comentario la línea <code>drop(peticiones);</code>. Corre otra vez. ¿Qué cuenta ahora «tras soltarlas», y qué devuelve <code>upgrade()</code> al final de la parte 2?</span></li><li><span>Vuelve a dejar el <code>drop</code>. Después, reemplaza todo el bloque <code>match otro_lector.try_borrow_mut() { … }</code> por la línea <code>otro_lector.borrow_mut().push(String::from("tarde"));</code> y corre. Lee el mensaje de pánico.</span></li><li><span>Corre <code>cap05_box</code> y mira los tres tamaños del final.</span></li></ol><p><b>Qué observar:</b> en el paso 1 el contador pasa por 1, 4 y 1. Sin el <code>drop</code> del paso 2, las peticiones siguen vivas hasta el final de <code>main</code>: el contador sigue en 4, y como todavía hay dueños fuertes, el <code>upgrade()</code> de después de <code>drop(servicio)</code> devuelve <code>Some</code> y no <code>None</code>. El paso 3 no falla al compilar: entra en pánico al ejecutar con <code>RefCell already borrowed</code>. Con <code>try_borrow_mut</code> (el programa original), el mismo choque se trata como un valor normal. En <code>cap05_box</code>, un <code>Box&lt;Condicion&gt;</code> mide 8 bytes, una <code>Condicion</code> mide 24 y una referencia, 8.</p></div></section>
+<section><h2>Cómo pelear menos con el verificador de préstamos</h2><div class="prose"><p>Casi todos los que empiezan con Rust se pelean con el verificador de préstamos durante unas semanas. La buena noticia es que sus errores son pocos y se repiten, y hay un puñado de arreglos que sirven casi siempre.</p><p><b>Lee el mensaje de arriba abajo.</b> Casi todos los errores de préstamos dan tres marcas: dónde nació el préstamo, dónde chocó otro uso y dónde se usó el primero otra vez. Antes de cambiar nada, mira esas tres líneas. El compilador no se equivoca sobre lo que ve; lo que a veces no ve es tu intención.</p><p><b>Acorta el préstamo o devuelve el dueño.</b> Reordena el código para que la referencia muera antes del choque, o encierra el uso en un bloque <code>{ … }</code>; y si una función crea el valor, que lo devuelva en vez de devolver una referencia (programa 4 del laboratorio de lifetimes).</p><p><b>Clona cuando sea barato.</b> <code>.clone()</code> es una copia explícita, y a veces es la solución correcta: copiar una cadena corta no se nota. No es pecado, es una decisión visible. Si el <b>perfilador</b> (<i>profiler</i>, la herramienta que mide dónde gasta tiempo el programa) dice que es un cuello de botella, entonces se reemplaza por un préstamo.</p><p><b>Usa índices, no referencias a elementos.</b> En lugar de guardar <code>&amp;lineas[0]</code> mientras modificas la lista, guarda la posición <code>0</code> y vuelve a mirar cuando la necesites. Para modificar dos elementos a la vez, <code>split_at_mut</code> entrega dos slices exclusivos que no se solapan.</p><p><b>Que la estructura sea dueña por ahora.</b> Un <code>String</code> en un campo es más fácil que un <code>&amp;'a str</code>, porque no arrastra lifetimes por todas las firmas. La <code>Linea</code> del analizador usa slices porque el costo medido de copiar importa; la mayoría de las estructuras de una aplicación no lo necesitan.</p><p><b>Comparte de verdad solo cuando el dato es compartido.</b> <code>Rc</code> y <code>RefCell</code> son útiles, pero rehuir la regla con <code>Rc&lt;RefCell&lt;…&gt;&gt;</code> en todas partes suele ser señal de que el diseño se puede cambiar. En C++ o en Python ese estilo es normal; en Rust, es la excepción que se justifica.</p><p>Con asistentes de inteligencia artificial, desconfía del «arreglo» que agrega <code>.clone()</code>, <code>Rc</code> o <code>RefCell</code> por todas partes: compila, pero a veces es peor. Pídele que <b>explique</b> qué préstamo chocaba, y decide tú. El método general está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/07-manejo-de-errores.html" target="_blank" rel="noopener">Ingeniería de software</a> y el <a href="https://aaramirez.github.io/rust/11-unsafe-y-ffi.html" target="_blank" rel="noopener">capítulo 11</a> trae prompts para Rust.</p></div><div class="ml"><b>En la práctica</b><p>Cuando una empresa migra un componente de C o C++ a Rust, la pregunta típica de las primeras semanas es la de este capítulo: «¿por qué no me deja guardar esta referencia?». Las bibliotecas que analizan texto o formatos binarios, como un analizador de registros, de configuración o de paquetes de red, son donde mejor encaja <code>&amp;'a str</code>: leer un archivo grande una vez y repartir slices del mismo bloque, sin copiar, es justo lo que en C se hace con punteros y mucha disciplina. En Rust, la disciplina la pone el compilador. El costo es que hay que pensar cuánto vive cada cosa, y el beneficio es que una <code>Linea</code> nunca puede quedar apuntando a un texto liberado.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Compartir para leer o prestar en exclusiva para escribir, nunca las dos cosas a la vez.</b> El problema del analizador de Gonzalo era leer 12 MB de registros sin copiar cada campo y sin riesgo de apuntar a memoria liberada. La respuesta son los <b>préstamos</b>: <code>&amp;T</code> permite muchos lectores, <code>&amp;mut T</code> permite un solo escritor, y el <b>verificador de préstamos</b> comprueba al compilar, sin costo al ejecutar, que ninguna referencia viva choque con otra ni sobreviva a su dueño. Cada referencia tiene un <b>lifetime</b>, que el compilador deduce casi siempre con las reglas de elisión y que tú anotas (<code>'a</code>) solo cuando una función o una estructura puede apuntar a varias cosas. Un <b>slice</b> es un puntero y una longitud sobre un trozo de datos de otro, y es por eso que <code>Linea&lt;'a&gt;</code> no copia nada: sus campos apuntan al texto. Cuando las referencias no alcanzan, <code>Box</code> pone un valor en el montículo con un solo dueño, <code>Rc</code> da varios dueños con un contador y <code>RefCell</code> mueve la comprobación de los préstamos al momento de ejecutar. Lo que sigue es modelar los datos: en el <a href="https://aaramirez.github.io/rust/06-structs-y-enums.html" target="_blank" rel="noopener">capítulo 6</a>, cada línea del registro se convierte en un <code>enum</code>.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué regla cumplen siempre las referencias de Rust?</summary><p>En cada momento, un valor tiene cualquier cantidad de referencias <code>&amp;</code> (lectores) o exactamente una <code>&amp;mut</code> (escritor), pero nunca las dos clases a la vez.</p></details><details><summary>¿Por qué <code>let primera = &amp;lineas[0]; lineas.push(…); println!("{primera}")</code> no compila, y por qué sí compila con el <code>println!</code> antes del <code>push</code>?</summary><p>Porque <code>primera</code> sigue viva (se usa en el <code>println!</code>) cuando <code>push</code> pide acceso exclusivo; además <code>push</code> puede mover los elementos a un bloque nuevo y <code>primera</code> quedaría apuntando al viejo, ya liberado. Si el <code>println!</code> va antes, el préstamo termina en su último uso y ya no choca (préstamos no léxicos).</p></details><details><summary>¿Qué hace una anotación de lifetime como <code>&lt;'a&gt;</code>?</summary><p>No cambia cuánto vive nada: describe la relación entre las referencias de una firma (por ejemplo, «el resultado vive como mucho lo que la más corta de las entradas») para que el compilador la compruebe en cada llamada.</p></details><details><summary>¿Cuándo no hace falta escribir un lifetime en una función?</summary><p>Cuando las reglas de elisión lo deducen: si hay una sola referencia de entrada, el resultado recibe su lifetime; si es un método con <code>&amp;self</code> o <code>&amp;mut self</code>, el resultado recibe el de <code>self</code>.</p></details><details><summary>¿Qué es un slice y por qué <code>&amp;str</code> mide 16 bytes?</summary><p>Una vista sobre una porción contigua de datos de otro: un puntero al primer byte y una longitud, dos números de 8 bytes en un sistema de 64 bits. No copia nada y no es dueño.</p></details><details><summary>¿Para qué sirve cada uno: <code>Box</code>, <code>Rc</code> y <code>RefCell</code>, y cómo se evita que un ciclo de <code>Rc</code> filtre memoria?</summary><p><code>Box</code>: un valor en el montículo con un solo dueño (por ejemplo, tipos recursivos). <code>Rc</code>: varios dueños con un contador, liberado al llegar a cero. <code>RefCell</code>: modificar con referencias de lectura, comprobando las reglas de préstamo al ejecutar (pánico si se rompen). Un ciclo de <code>Rc</code> fuertes nunca llega a 0; se evita con <code>Weak</code> en el sentido que no debe mantener vivo (del hijo al padre).</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué trait hace posible la <b>conversión por desreferencia</b> (<i>deref coercion</i>) y cómo se la puede dar a un tipo propio?<small>Pista: busca <code>Deref</code> y «deref coercion» en el libro de Rust.</small></li><li>¿Qué es un <b>puntero grueso</b> (<i>fat pointer</i>) y qué otros tipos de Rust lo son además de <code>&amp;str</code> y <code>&amp;[T]</code>?<small>Pista: busca «dynamically sized types» en la referencia de Rust.</small></li><li>¿Qué es un <b>reborrow</b> y por qué se puede pasar <code>&amp;mut x</code> a una función y seguir usando <code>x</code> después?<small>Pista: busca «reborrow» en la guía del compilador (rustc dev guide).</small></li><li>¿Qué diferencia hay entre <code>Cell&lt;T&gt;</code> y <code>RefCell&lt;T&gt;</code>, y cuándo conviene cada una?<small>Pista: lee la documentación del módulo <code>std::cell</code>.</small></li><li>¿Qué es <b>Polonius</b> y qué casos rechazados hoy aceptaría?<small>Pista: busca «Polonius» en el sitio del grupo de trabajo del compilador.</small></li><li>¿Qué significa que un lifetime sea <b>covariante</b> y por qué <code>&amp;'static str</code> se puede usar donde se pide un <code>&amp;'a str</code>?<small>Pista: busca «subtyping and variance» en el Rustonomicon.</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html" target="_blank" rel="noopener">El libro de Rust: referencias y préstamos <small>la explicación oficial de <code>&amp;</code> y <code>&amp;mut</code>, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch10-03-lifetime-syntax.html" target="_blank" rel="noopener">El libro de Rust: validar referencias con lifetimes <small>anotaciones, structs con referencias y las tres reglas de elisión, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch04-03-slices.html" target="_blank" rel="noopener">El libro de Rust: slices <small><code>&amp;str</code> y <code>&amp;[T]</code>, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch15-00-smart-pointers.html" target="_blank" rel="noopener">El libro de Rust: punteros inteligentes <small><code>Box</code>, <code>Rc</code> y <code>RefCell</code>, en inglés</small></a><a class="vid" href="https://blog.rust-lang.org/2018/12/06/Rust-1.31-and-rust-2018/" target="_blank" rel="noopener">Rust 1.31 y la edición 2018 <small>la versión que trajo los préstamos no léxicos, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/nomicon/lifetimes.html" target="_blank" rel="noopener">El Rustonomicón: lifetimes <small>el detalle fino de los lifetimes, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="05-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  // Los mensajes son los de rustc 1.100.1 (se abrevia la ruta del archivo a src/main.rs).
+  const E=[
+    {t:'Dos lectores a la vez',dueno:'lineas',
+     cod:['fn main() {','    let lineas = vec![String::from("a"), String::from("b")];','    let x = &lineas[0];','    let y = &lineas[1];','    println!("{x} {y}");','}'],
+     prest:[{n:'x',k:'&',de:3,ha:5,q:'x = &lineas[0]'},{n:'y',k:'&',de:4,ha:5,q:'y = &lineas[1]'}],
+     mal:[],ok:true,err:'',
+     nota:'Dos lecturas a la vez nunca chocan: nadie cambia nada mientras alguien mira.'},
+    {t:'Leer y escribir a la vez',dueno:'lineas',
+     cod:['fn main() {','    let mut lineas = vec![String::from("a"), String::from("b")];','    let primera = &lineas[0];','    lineas.push(String::from("c"));','    println!("{primera}");','}'],
+     prest:[{n:'primera',k:'&',de:3,ha:5,q:'primera = &lineas[0]'},{n:'push',k:'&mut',de:4,ha:4,q:'lineas.push(…)'}],
+     mal:[4],ok:false,
+     err:'error[E0502]: cannot borrow `lineas` as mutable because it is also borrowed as immutable\n --> src/main.rs:4:5\n  |\n3 |     let primera = &lineas[0];\n  |                    ------ immutable borrow occurs here\n4 |     lineas.push(String::from("c"));\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here\n5 |     println!("{primera}");\n  |                ------- immutable borrow later used here',
+     nota:'`primera` se sigue usando en la línea 5, así que su préstamo está vivo cuando `push` quiere escribir en la línea 4.'},
+    {t:'Dos escritores a la vez',dueno:'texto',
+     cod:['fn main() {','    let mut texto = String::from("registro");','    let a = &mut texto;','    let b = &mut texto;',"    a.push('1');","    b.push('2');",'    println!("{texto}");','}'],
+     prest:[{n:'a',k:'&mut',de:3,ha:5,q:'a = &mut texto'},{n:'b',k:'&mut',de:4,ha:6,q:'b = &mut texto'}],
+     mal:[4,5],ok:false,
+     err:'error[E0499]: cannot borrow `texto` as mutable more than once at a time\n --> src/main.rs:4:13\n  |\n3 |     let a = &mut texto;\n  |             ---------- first mutable borrow occurs here\n4 |     let b = &mut texto;\n  |             ^^^^^^^^^^ second mutable borrow occurs here\n5 |     a.push(\'1\');\n  |     - first borrow later used here',
+     nota:'`a` todavía se usa en la línea 5, y en la 4 nace un segundo `&mut`: dos escritores a la vez.'},
+    {t:'Soltar al dueño con un préstamo vivo',dueno:'texto',
+     cod:['fn consumir(t: String) -> usize {','    t.len()','}','','fn main() {','    let texto = String::from("registro");','    let prestado = &texto;','    let n = consumir(texto);','    println!("{prestado} {n}");','}'],
+     prest:[{n:'prestado',k:'&',de:7,ha:9,q:'prestado = &texto'},{n:'mover',k:'mover',de:8,ha:8,q:'consumir(texto)'}],
+     mal:[8],ok:false,
+     err:'error[E0505]: cannot move out of `texto` because it is borrowed\n --> src/main.rs:8:22\n  |\n6 |     let texto = String::from("registro");\n  |         ----- binding `texto` declared here\n7 |     let prestado = &texto;\n  |                    ------ borrow of `texto` occurs here\n8 |     let n = consumir(texto);\n  |                      ^^^^^ move out of `texto` occurs here\n9 |     println!("{prestado} {n}");\n  |                -------- borrow later used here',
+     nota:'Pasar `texto` a `consumir` le cambia el dueño. Mientras `prestado` siga vivo (línea 9), el dueño no puede irse.'},
+    {t:'El mismo código del 2, con el uso reordenado',dueno:'lineas',
+     cod:['fn main() {','    let mut lineas = vec![String::from("a"), String::from("b")];','    let primera = &lineas[0];','    println!("{primera}");','    lineas.push(String::from("c"));','}'],
+     prest:[{n:'primera',k:'&',de:3,ha:4,q:'primera = &lineas[0]'},{n:'push',k:'&mut',de:5,ha:5,q:'lineas.push(…)'}],
+     mal:[],ok:true,err:'',
+     nota:'El préstamo de `primera` termina en su última lectura (línea 4), no en la llave de cierre. Cuando `push` escribe, ya nadie lee. Se llaman préstamos no léxicos (NLL).'},
+    {t:'Un push con el len() adentro',dueno:'lineas',
+     cod:['fn main() {','    let mut lineas = vec![String::from("a")];','    lineas.push(lineas.len().to_string());','    println!("{}", lineas.len());','}'],
+     prest:[{n:'push',k:'&mut',de:3,ha:3,q:'lineas.push(…) (reservado)',res:true},{n:'len',k:'&',de:3,ha:3,q:'lineas.len()'}],
+     mal:[],ok:true,err:'',
+     nota:'Los dos viven en la línea 3, pero el `&mut` de `push` es «de dos fases»: se reserva primero y solo se activa después de evaluar `lineas.len()`. Por eso compila.'}
+  ];
+  let e=0,lin=2;
+  const NS='http://www.w3.org/2000/svg';
+  const css=(n)=>getComputedStyle(raiz).getPropertyValue(n).trim();
+  function vivos(){return E[e].prest.filter(p=>lin>=p.de&&lin<=p.ha);}
+  function choque(){
+    const v=vivos();
+    if(!E[e].ok&&E[e].mal.indexOf(lin)>=0)return true;
+    return false;
+  }
+  function pintarCod(){
+    const d=E[e];let h='';
+    d.cod.forEach((s,i)=>{
+      const n=i+1;
+      const cls='r5l1-fila'+(n===lin?' r5l1-cur':'')+(d.mal.indexOf(n)>=0?' r5l1-mal':'');
+      h+='<div class="'+cls+'"><i>'+n+'</i>'+s.replace(/&/g,'&amp;').replace(/</g,'&lt;')+(d.mal.indexOf(n)>=0?'   ✗':'')+'</div>';
+    });
+    $('#r5l1-cod').innerHTML=h;
+    const alto=d.cod.length*26;
+    $('#r5l1-barras').style.height=alto+'px';
+    $('#r5l1-cod').style.height=alto+'px';
+    let b='<span class="r5l1-tit">préstamos</span>';
+    d.prest.forEach((p,i)=>{
+      const cl='r5l1-barra'+(p.k==='&mut'?' r5l1-w':p.k==='mover'?' r5l1-m':'')+(p.res?' r5l1-res':'')+((lin>=p.de&&lin<=p.ha)?'':' r5l1-off');
+      b+='<div class="'+cl+'" style="left:'+(8+i*34)+'px;top:'+((p.de-1)*26+3)+'px;height:'+((p.ha-p.de+1)*26-6)+'px"></div>';
+    });
+    $('#r5l1-barras').innerHTML=b;
+    $('#r5l1-ley').innerHTML=d.prest.map(p=>'<span><i class="r5l1-sw'+(p.k==='&mut'?' r5l1-w':p.k==='mover'?' r5l1-m':'')+'"></i><b>'+p.q.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</b> · '+(p.k==='&'?'lee':p.k==='&mut'?'escribe':'se lleva al dueño')+' · líneas '+(p.de===p.ha?p.de:p.de+' a '+p.ha)+'</span>').join('');
+  }
+  function pintarGrafo(){
+    const d=E[e],s=$('#r5l1-svg'),v=vivos(),mal=choque();
+    const rojo=css('--warm'),az=css('--accent'),vd=css('--good'),tinta=css('--ink'),apag=css('--muted'),card=css('--card'),linea=css('--line');
+    let h='';
+    const ox=268,oy=34,ow=120,oh=48;
+    const dueloMovido=d.prest.some(p=>p.k==='mover'&&lin>=p.de);
+    h+='<rect x="'+ox+'" y="'+oy+'" width="'+ow+'" height="'+oh+'" rx="8" style="fill:'+css('--good-soft')+';stroke:'+vd+';stroke-width:2"/>';
+    h+='<text x="'+(ox+ow/2)+'" y="'+(oy+22)+'" text-anchor="middle" class="r5l1-m r5l1-t" style="'+(dueloMovido?'text-decoration:line-through;':'')+'">'+d.dueno+'</text>';
+    h+='<text x="'+(ox+ow/2)+'" y="'+(oy+38)+'" text-anchor="middle">'+(dueloMovido?'movido':'el dueño')+'</text>';
+    d.prest.forEach((p,i)=>{
+      const vivo=lin>=p.de&&lin<=p.ha;
+      const col=p.k==='&mut'?rojo:p.k==='mover'?vd:az;
+      const y=10+i*40;
+      h+='<g style="opacity:'+(vivo?1:.3)+'"><rect x="8" y="'+y+'" width="170" height="30" rx="7" style="fill:'+card+';stroke:'+col+';stroke-width:2"/>';
+      h+='<text x="18" y="'+(y+19)+'" class="r5l1-m" style="font-size:11px">'+(p.k==='mover'?'consumir(texto)':p.n+': '+(p.k==='&'?'&amp;':'&amp;mut ')+d.dueno)+'</text>';
+      const y2=oy+oh/2+(i-(d.prest.length-1)/2)*10;
+      h+='<path d="M178 '+(y+15)+'L'+(ox-2)+' '+y2+'" fill="none" style="stroke:'+col+';stroke-width:2.2'+(p.res?';stroke-dasharray:5 4':'')+'"/>';
+      h+='<path d="M'+(ox-2)+' '+y2+'l-8 -4l0 8z" style="fill:'+col+'"/></g>';
+    });
+    if(mal){
+      h+='<path d="M'+(ox+ow-12)+' '+(oy-12)+'l22 22M'+(ox+ow+10)+' '+(oy-12)+'l-22 22" style="stroke:'+rojo+';stroke-width:4" fill="none"/>';
+      h+='<text x="'+(ox+ow/2)+'" y="'+(oy+oh+20)+'" text-anchor="middle" style="fill:'+rojo+';font-weight:700;font-size:12px">choque</text>';
+    }else if(v.length===0){
+      h+='<text x="'+(ox+ow/2)+'" y="'+(oy+oh+20)+'" text-anchor="middle">sin préstamos vivos</text>';
+    }
+    s.innerHTML=h;
+  }
+  function texto(){
+    const d=E[e],v=vivos();
+    let t='';
+    if(choque()){
+      t='<span class="warn">Línea '+lin+': los préstamos vivos chocan. </span>';
+    }else if(v.length){
+      t='Línea '+lin+': '+v.length+' préstamo'+(v.length>1?'s':'')+' vivo'+(v.length>1?'s':'')+' ('+v.map(p=>p.n==='mover'?'el movimiento':p.n).join(' y ')+'), sin choque. ';
+    }else{
+      t='Línea '+lin+': ningún préstamo está vivo ahora. ';
+    }
+    t+=d.nota+' ';
+    t+=d.ok?'<span class="ok">El compilador lo acepta.</span>':'<span class="warn">El compilador lo rechaza antes de ejecutar nada.</span>';
+    $('#r5l1-out').innerHTML=t;
+    $('#r5l1-err').style.display=(!d.ok&&$('#r5l1-ver').checked)?'block':'none';
+    $('#r5l1-err').textContent=d.err;
+  }
+  function todo(){
+    const n=E[e].cod.length;
+    const r=$('#r5l1-lin');r.max=n;if(lin>n)lin=n;if(lin<1)lin=1;r.value=lin;
+    $('#r5l1-lin-o').textContent=lin;
+    pintarCod();pintarGrafo();texto();
+  }
+  function elegir(){e=+$('#r5l1-esc').value;const d=E[e];lin=d.mal.length?d.mal[0]:Math.min(d.cod.length,d.prest[0].de);todo();}
+  $('#r5l1-esc').addEventListener('change',elegir);
+  $('#r5l1-lin').addEventListener('input',ev=>{lin=+ev.target.value;todo();});
+  $('#r5l1-paso').addEventListener('click',()=>{const n=E[e].cod.length;lin=lin>=n?1:lin+1;todo();});
+  $('#r5l1-atras').addEventListener('click',()=>{const n=E[e].cod.length;lin=lin<=1?n:lin-1;todo();});
+  $('#r5l1-rein').addEventListener('click',elegir);
+  $('#r5l1-ver').addEventListener('change',todo);
+  new MutationObserver(todo).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class']});
+  if(window.matchMedia)window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',todo);
+  elegir();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="05-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  const mk=(n,at)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);return e;};
+  const L='"…ERROR pedidos"';
+  const BL='"hola"';
+  // Los mensajes de error son los de rustc 1.100.1 (ruta abreviada a src/main.rs).
+  const P=[
+    {nom:'1 · Fuera del bloque',cod:['fn main() {','    let referencia;','    {','        let linea = String::from("2026-11-27T19:40:02-05:00 ERROR pedidos");','        referencia = &linea;','    }','    println!("{referencia}");','}'],
+     bad:true,
+     err:'error[E0597]: `linea` does not live long enough\n --> src/main.rs:5:22\n  |\n4 |         let linea = String::from("2026-11-27T19:40:02-05:00 ERROR pedidos");\n  |             ----- binding `linea` declared here\n5 |         referencia = &linea;\n  |                      ^^^^^^ borrowed value does not live long enough\n6 |     }\n  |     - `linea` dropped here while still borrowed\n7 |     println!("{referencia}");\n  |                ---------- borrow later used here',
+     pasos:[
+      {l:1,f:[['main',[]]],h:[],a:[],m:'Empieza <code>main</code>. Todavía no hay variables.'},
+      {l:2,f:[['main',[{n:'referencia',t:'(sin valor)',k:'vacio'}]]],h:[],a:[],m:'Se declara <code>referencia</code> afuera del bloque, sin valor todavía.'},
+      {l:4,f:[['main',[{n:'referencia',t:'(sin valor)',k:'vacio'},{n:'linea',t:'String',k:'own'}]]],h:[{id:'B1',t:L,d:'linea'}],a:[{de:'linea',a:'B1',c:'own'}],m:'Dentro del bloque nace <code>linea</code>, dueña de un bloque del montículo.'},
+      {l:5,f:[['main',[{n:'referencia',t:'&linea',k:'ref'},{n:'linea',t:'String',k:'own'}]]],h:[{id:'B1',t:L,d:'linea'}],a:[{de:'linea',a:'B1',c:'own'},{de:'referencia',a:'linea',c:'ref'}],m:'<code>referencia</code> toma prestada <code>linea</code>. El préstamo tiene que durar hasta el último uso de <code>referencia</code>: la línea 7.'},
+      {l:6,f:[['main',[{n:'referencia',t:'&linea',k:'colg'},{n:'linea',t:'(no existe)',k:'muerto'}]]],h:[{id:'B1',t:L,d:'linea',lib:6}],a:[{de:'referencia',a:'linea',c:'colg'}],m:'La llave cierra el bloque: <code>linea</code> sale de alcance y su bloque se libera en la línea 6. <code>referencia</code> apunta a algo que ya no es de nadie.'},
+      {l:7,f:[['main',[{n:'referencia',t:'&linea',k:'colg'},{n:'linea',t:'(no existe)',k:'muerto'}]]],h:[{id:'B1',t:L,d:'linea',lib:6}],a:[{de:'referencia',a:'linea',c:'colg'}],
+       mr:'<span class="warn">El compilador se detiene antes de ejecutar nada.</span> Calculó que <code>linea</code> vive hasta la línea 6 y que <code>referencia</code> se usa en la 7: la referencia sobreviviría a su dueño (E0597). Esta animación muestra lo que pasaría si lo dejara correr.',
+       mc:'<span class="warn">En C esto compila y corre.</span> <code>println</code> lee memoria que ya se liberó: puede imprimir el texto viejo, basura o caerse, según lo que haya pasado en ese lugar. Nadie avisa. (Simulado.)'}
+     ]},
+    {nom:'2 · Dentro del bloque',cod:['fn main() {','    let referencia;','    {','        let linea = String::from("2026-11-27T19:40:02-05:00 ERROR pedidos");','        referencia = &linea;','        println!("{referencia}");','    }','}'],
+     bad:false,err:'',
+     pasos:[
+      {l:1,f:[['main',[]]],h:[],a:[],m:'Empieza <code>main</code>.'},
+      {l:2,f:[['main',[{n:'referencia',t:'(sin valor)',k:'vacio'}]]],h:[],a:[],m:'Se declara <code>referencia</code> sin valor.'},
+      {l:4,f:[['main',[{n:'referencia',t:'(sin valor)',k:'vacio'},{n:'linea',t:'String',k:'own'}]]],h:[{id:'B1',t:L,d:'linea'}],a:[{de:'linea',a:'B1',c:'own'}],m:'Nace <code>linea</code> con su bloque.'},
+      {l:5,f:[['main',[{n:'referencia',t:'&linea',k:'ref'},{n:'linea',t:'String',k:'own'}]]],h:[{id:'B1',t:L,d:'linea'}],a:[{de:'linea',a:'B1',c:'own'},{de:'referencia',a:'linea',c:'ref'}],m:'<code>referencia</code> toma prestada <code>linea</code>. Su último uso será la línea 6, dentro del bloque.'},
+      {l:6,f:[['main',[{n:'referencia',t:'&linea',k:'ref'},{n:'linea',t:'String',k:'own'}]]],h:[{id:'B1',t:L,d:'linea'}],a:[{de:'linea',a:'B1',c:'own'},{de:'referencia',a:'linea',c:'ref'}],m:'Se imprime la línea: <code>linea</code> sigue viva, así que la referencia es válida. <span class="ok">El préstamo termina aquí.</span>'},
+      {l:7,f:[['main',[{n:'referencia',t:'(terminado)',k:'muerto'},{n:'linea',t:'(no existe)',k:'muerto'}]]],h:[{id:'B1',t:L,d:'linea',lib:7}],a:[],m:'La llave cierra el bloque: el bloque se libera en la línea 7. Como <code>referencia</code> ya no se usa, nadie queda apuntando a nada. <span class="ok">Compila y es correcto.</span>'}
+     ]},
+    {nom:'3 · Devolver &s',cod:["fn crear<'a>() -> &'a String {",'    let s = String::from("hola");','    &s','}','','fn main() {','    println!("{}", crear());','}'],
+     bad:true,
+     err:"error[E0515]: cannot return reference to local variable `s`\n --> src/main.rs:3:5\n  |\n3 |     &s\n  |     ^^ returns a reference to data owned by the current function",
+     pasos:[
+      {l:6,f:[['main',[]]],h:[],a:[],m:'Empieza <code>main</code>.'},
+      {l:7,f:[['main',[]],['crear',[]]],h:[],a:[],m:'<code>main</code> llama a <code>crear</code>: aparece su marco en la pila.'},
+      {l:2,f:[['main',[]],['crear',[{n:'s',t:'String',k:'own'}]]],h:[{id:'B1',t:BL,d:'s'}],a:[{de:'s',a:'B1',c:'own'}],m:'<code>s</code> es una variable local de <code>crear</code>, dueña de su bloque.'},
+      {l:3,f:[['main',[]],['crear',[{n:'s',t:'String',k:'own'},{n:'resultado',t:'&s',k:'ref'}]]],h:[{id:'B1',t:BL,d:'s'}],a:[{de:'s',a:'B1',c:'own'},{de:'resultado',a:'s',c:'ref'}],m:'La función quiere devolver <code>&amp;s</code>: una referencia a su propia variable local.'},
+      {l:4,f:[['main',[{n:'recibido',t:'&s',k:'colg'}]]],h:[{id:'B1',t:BL,d:'s',lib:4}],a:[{de:'recibido',a:'B1',c:'colg'}],m:'<code>crear</code> termina: su marco desaparece y <code>s</code> libera su bloque en la línea 4. <code>main</code> recibe una referencia a algo que ya no existe.'},
+      {l:7,f:[['main',[{n:'recibido',t:'&s',k:'colg'}]]],h:[{id:'B1',t:BL,d:'s',lib:4}],a:[{de:'recibido',a:'B1',c:'colg'}],
+       mr:'<span class="warn">El compilador se detiene antes de ejecutar nada:</span> la función devuelve una referencia a datos de su propio marco (E0515). Esta animación muestra lo que pasaría si lo dejara correr.',
+       mc:'<span class="warn">En C esto compila</span> (los compiladores suelen avisar, pero compila). <code>main</code> lee el marco de una función que ya terminó: puede ver «hola», basura o caerse. (Simulado.)'}
+     ]},
+    {nom:'4 · Devolver el valor',cod:['fn crear() -> String {','    let s = String::from("hola");','    s','}','','fn main() {','    let t = crear();','    println!("{t}");','}'],
+     bad:false,err:'',
+     pasos:[
+      {l:6,f:[['main',[]]],h:[],a:[],m:'Empieza <code>main</code>.'},
+      {l:7,f:[['main',[]],['crear',[]]],h:[],a:[],m:'<code>main</code> llama a <code>crear</code>.'},
+      {l:2,f:[['main',[]],['crear',[{n:'s',t:'String',k:'own'}]]],h:[{id:'B1',t:BL,d:'s'}],a:[{de:'s',a:'B1',c:'own'}],m:'<code>s</code> es dueña de su bloque.'},
+      {l:3,f:[['main',[]],['crear',[{n:'s',t:'movido',k:'mov'}]]],h:[{id:'B1',t:BL,d:'el resultado'}],a:[],m:'Al devolver <code>s</code> (sin <code>&amp;</code>), el dueño se <b>mueve</b> hacia quien llamó. <code>s</code> queda tachada: ya no es la dueña.'},
+      {l:7,f:[['main',[{n:'t',t:'String',k:'own'}]]],h:[{id:'B1',t:BL,d:'t'}],a:[{de:'t',a:'B1',c:'own'}],m:'El marco de <code>crear</code> desaparece, pero el bloque <b>no se libera</b>: ahora lo tiene <code>t</code>.'},
+      {l:8,f:[['main',[{n:'t',t:'String',k:'own'}]]],h:[{id:'B1',t:BL,d:'t'}],a:[{de:'t',a:'B1',c:'own'}],m:'Se imprime «hola». El valor sigue vivo porque su dueño sigue vivo.'},
+      {l:9,f:[['main',[{n:'t',t:'(fuera)',k:'muerto'}]]],h:[{id:'B1',t:BL,d:'t',lib:9}],a:[],m:'Termina <code>main</code>: <code>t</code> sale de alcance y el bloque se libera en la línea 9, una sola vez. <span class="ok">Compila y es correcto.</span>'}
+     ]}
+  ];
+  let e=0,i=0,corre=false,modo='rust',ult=0,acum=0;
+  const maxH=()=>Math.max(200,...P[e].pasos.map(p=>{
+    let ys=34;p.f.forEach(f=>{ys+=22+Math.max(1,f[1].length)*26+14;});
+    return Math.max(ys,34+p.h.length*54)+10;}));
+  function dibujar(){
+    const p=P[e].pasos[i],ant=i>0?P[e].pasos[i-1]:null;
+    const svg=$('#r5l2-mem');svg.textContent='';
+    svg.setAttribute('viewBox','0 0 420 '+maxH());
+    const df=mk('defs',{});
+    [['o','--accent'],['r','--good'],['c','--warm']].forEach(m=>{
+      const mr=mk('marker',{id:'r5l2-fl-'+m[0],viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'7',markerHeight:'7',orient:'auto'});
+      mr.appendChild(mk('path',{d:'M0 0L10 5L0 10z',fill:'var('+m[1]+')'}));df.appendChild(mr);});
+    svg.appendChild(df);
+    const t1=mk('text',{x:98,y:16,'text-anchor':'middle',class:'r5l2-t'});t1.textContent='PILA';svg.appendChild(t1);
+    const t2=mk('text',{x:322,y:16,'text-anchor':'middle',class:'r5l2-t'});t2.textContent='MONTÍCULO';svg.appendChild(t2);
+    const pos={};let y=26;
+    p.f.forEach(f=>{
+      const vars=f[1],hh=22+Math.max(1,vars.length)*26+6;
+      svg.appendChild(mk('rect',{x:8,y:y,width:180,height:hh,rx:8,class:'r5l2-marco'}));
+      const ft=mk('text',{x:16,y:y+15,class:'r5l2-m'});ft.textContent='marco de '+f[0]+'()';svg.appendChild(ft);
+      vars.forEach((v,k)=>{
+        const vy=y+22+k*26;
+        const mv=v.k==='mov',mu=v.k==='muerto'||v.k==='vacio';
+        const nt=mk('text',{x:18,y:vy+15,class:mv?'r5l2-mov-t':(mu?'r5l2-mut-t':'')});nt.textContent=v.n;svg.appendChild(nt);
+        svg.appendChild(mk('rect',{x:96,y:vy+1,width:84,height:22,rx:5,class:'r5l2-celda r5l2-'+v.k}));
+        const vt=mk('text',{x:138,y:vy+16,'text-anchor':'middle',class:mv?'r5l2-mov-t':(mu?'r5l2-mut-t':'')});
+        vt.textContent=v.k==='own'?'●':v.t;svg.appendChild(vt);
+        pos[v.n]={x:180,y:vy+12};
+      });
+      if(!vars.length){const vt=mk('text',{x:18,y:y+37,class:'r5l2-m'});vt.textContent='(sin variables)';svg.appendChild(vt);}
+      y+=hh+8;
+    });
+    const by={};
+    p.h.forEach((b,k)=>{
+      const yy=26+k*54;by[b.id]=yy;
+      const nuevo=b.lib&&ant&&ant.h.find(x=>x.id===b.id&&!x.lib);
+      svg.appendChild(mk('rect',{x:232,y:yy,width:180,height:44,rx:8,class:'r5l2-bloque'+(b.lib?' r5l2-lib':'')+(nuevo?' r5l2-nuevo':'')}));
+      const bt=mk('text',{x:242,y:yy+18});bt.textContent=b.t;svg.appendChild(bt);
+      const bl=mk('text',{x:242,y:yy+34,class:b.lib?'r5l2-m r5l2-w':'r5l2-m'});
+      bl.textContent=b.lib?'liberado en la línea '+b.lib:'dueño: '+b.d;svg.appendChild(bl);
+    });
+    p.a.forEach(f=>{
+      const o=pos[f.de];if(!o)return;
+      const cl={own:'',ref:' r5l2-fref',colg:' r5l2-fcolg'}[f.c];
+      const mm={own:'o',ref:'r',colg:'c'}[f.c];
+      let d;
+      if(by[f.a]!==undefined){const ty=by[f.a]+22;d='M '+o.x+' '+o.y+' C 210 '+o.y+' 212 '+ty+' 231 '+ty;}
+      else{const t=pos[f.a];if(!t)return;d='M '+o.x+' '+o.y+' C 206 '+o.y+' 206 '+t.y+' 182 '+t.y;}
+      svg.appendChild(mk('path',{d:d,class:'r5l2-flecha'+cl,'marker-end':'url(#r5l2-fl-'+mm+')'}));
+    });
+  }
+  function pintar(){
+    const d=P[e],p=d.pasos[i],ultimo=i===d.pasos.length-1;
+    const bp=$('#r5l2-prog');bp.textContent='';
+    P.forEach((q,k)=>{const b=document.createElement('button');b.type='button';b.textContent=q.nom;b.setAttribute('aria-pressed',k===e?'true':'false');
+      b.addEventListener('click',()=>{e=k;parar();i=0;pintar();});bp.appendChild(b);});
+    const bm=$('#r5l2-modo');bm.textContent='';
+    [['rust','Rust (compilador 1.100.1)'],['c','El mismo programa en C (simulado)']].forEach(q=>{const b=document.createElement('button');b.type='button';b.textContent=q[1];b.setAttribute('aria-pressed',q[0]===modo?'true':'false');
+      b.addEventListener('click',()=>{modo=q[0];pintar();});bm.appendChild(b);});
+    const cod=$('#r5l2-cod');cod.textContent='';
+    d.cod.forEach((s,k)=>{const sp=document.createElement('span');sp.className='r5l2-lin'+(p.l===k+1?' r5l2-act':'');
+      const n=document.createElement('i');n.textContent=String(k+1);sp.appendChild(n);sp.appendChild(document.createTextNode(s));cod.appendChild(sp);});
+    dibujar();
+    let m=p.m;if(p.mr)m=modo==='c'?p.mc:p.mr;
+    const o=$('#r5l2-out');o.textContent='';const sp=document.createElement('span');
+    sp.innerHTML='<b>Paso '+(i+1)+' de '+d.pasos.length+' (línea '+p.l+').</b> '+m;o.appendChild(sp);
+    const mostrar=d.bad&&modo==='rust'&&ultimo;
+    $('#r5l2-err').style.display=mostrar?'block':'none';$('#r5l2-err').textContent=mostrar?d.err:'';
+    $('#r5l2-paso').disabled=ultimo;$('#r5l2-atras').disabled=i===0;
+  }
+  function parar(){corre=false;$('#r5l2-play').textContent='Iniciar';}
+  function ir(n){i=Math.max(0,Math.min(P[e].pasos.length-1,n));pintar();}
+  function bucle(t){
+    if(!corre)return;
+    if(!ult)ult=t;
+    acum+=t-ult;ult=t;
+    if(acum>1500){acum=0;if(i<P[e].pasos.length-1){ir(i+1);}else{parar();return;}}
+    requestAnimationFrame(bucle);
+  }
+  $('#r5l2-paso').addEventListener('click',()=>{parar();ir(i+1);});
+  $('#r5l2-atras').addEventListener('click',()=>{parar();ir(i-1);});
+  $('#r5l2-rein').addEventListener('click',()=>{parar();ir(0);});
+  $('#r5l2-play').addEventListener('click',()=>{
+    if(corre){parar();return;}
+    if(i>=P[e].pasos.length-1)ir(0);
+    corre=true;ult=0;acum=0;$('#r5l2-play').textContent='Pausa';requestAnimationFrame(bucle);
+  });
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="05-lab-3"]');
+  const $=s=>raiz.querySelector(s);
+  const css=n=>getComputedStyle(raiz).getPropertyValue(n).trim();
+  // registros/muestra.log, las 12 líneas, una por una (el archivo mide 870 bytes con sus saltos de línea).
+  const LINEAS=[
+    '2026-11-27T19:39:58-05:00 INFO pedidos GET /api/v1/pedidos 200 41ms',
+    '2026-11-27T19:39:59-05:00 INFO pedidos POST /api/v1/pedidos 201 87ms',
+    '2026-11-27T19:40:00-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 23ms',
+    '2026-11-27T19:40:01-05:00 WARN pedidos réplica 9 sin conexión a la base de datos',
+    '2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms',
+    '2026-11-27T19:40:03-05:00 WARN pedidos GET /api/v1/pedidos/59530 403 12ms',
+    '2026-11-27T19:40:04-05:00 WARN pedidos réplica 10 sin conexión a la base de datos',
+    '2026-11-27T19:40:05-05:00 ERROR pedidos GET /api/v1/pedidos 503 2001ms',
+    '2026-11-27T19:40:06-05:00 INFO pedidos POST /api/v1/pedidos 201 95ms',
+    '2026-11-27T19:40:07-05:00 INFO pedidos GET /api/v1/pedidos 200 38ms',
+    '2026-11-27T19:40:08-05:00 INFO pedidos GET /salud/lista 200 3ms',
+    '2026-11-27T19:40:09-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 19ms'
+  ];
+  const METODOS=['GET','POST','PUT','PATCH','DELETE'];
+  const enc=new TextEncoder();
+  const bytes=s=>enc.encode(s).length;
+  // desplazamiento de cada línea dentro del archivo
+  const INI=[];let acc=0;LINEAS.forEach(l=>{INI.push(acc);acc+=bytes(l)+1;});
+  const TOTAL=acc; // 870
+  function campos(t){
+    // misma lógica que leer_linea: palabras separadas por un espacio; el mensaje es el resto
+    const f=[];let pos=0;
+    function tomar(){
+      const i=t.indexOf(' ',pos);
+      const fin=i<0?t.length:i;
+      const r={s:t.slice(pos,fin),ini:pos};
+      pos=i<0?t.length:i+1;return r;
+    }
+    const hora=tomar(),nivel=tomar(),serv=tomar();
+    f.push({n:'hora',tipo:'&str',txt:hora.s,ini:hora.ini,ref:true});
+    f.push({n:'nivel',tipo:'Nivel',txt:nivel.s,ini:nivel.ini,ref:false});
+    f.push({n:'servicio',tipo:'&str',txt:serv.s,ini:serv.ini,ref:true});
+    const resto=t.slice(pos);
+    const primera=resto.split(' ')[0];
+    if(METODOS.indexOf(primera)>=0){
+      const m=tomar(),r=tomar(),e=tomar(),d=tomar();
+      f.push({n:'metodo',tipo:'&str',txt:m.s,ini:m.ini,ref:true});
+      f.push({n:'ruta',tipo:'&str',txt:r.s,ini:r.ini,ref:true});
+      f.push({n:'estado',tipo:'u16',txt:e.s,ini:e.ini,ref:false});
+      f.push({n:'ms',tipo:'u32',txt:d.s,ini:d.ini,ref:false});
+    }else{
+      f.push({n:'mensaje',tipo:'&str',txt:resto,ini:pos,ref:true});
+    }
+    f.forEach(c=>{c.off=bytes(t.slice(0,c.ini));c.len=bytes(c.txt);});
+    return f;
+  }
+  const poblar=$('#r5l3-lin');
+  LINEAS.forEach((l,i)=>{const o=document.createElement('option');o.value=i;o.textContent=(i+1)+' · '+l.slice(26,60)+(l.length>60?'…':'');poblar.appendChild(o);});
+  poblar.value=4;
+  let soltado=false;
+  const num=x=>String(x).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+  function totales(){let b=0,y=0;LINEAS.forEach(l=>campos(l).filter(c=>c.ref).forEach(c=>{b++;y+=c.len;}));return{b:b,y:y};}
+  function pintar(){
+    const i=+poblar.value,t=LINEAS[i],f=campos(t),copia=$('#r5l3-modo').value==='c';
+    const lb=bytes(t),ini=INI[i];
+    const col={ref:css('--accent'),refs:css('--accent-soft'),val:css('--good'),vals:css('--good-soft'),warm:css('--warm'),ink:css('--ink'),paper:css('--paper'),line:css('--line'),muted:css('--muted'),card:css('--card')};
+    let h='';
+    // 1) todo el archivo
+    h+='<text x="10" y="14" class="r5l3-t">texto: el archivo completo, '+num(TOTAL)+' bytes (un solo bloque)</text>';
+    h+='<rect x="10" y="22" width="620" height="16" rx="4" style="fill:'+(soltado?col.paper:col.card)+';stroke:'+(soltado?col.warm:col.line)+';stroke-width:1.5'+(soltado?';stroke-dasharray:5 4':'')+'"/>';
+    const sx=10+620*ini/TOTAL,sw=Math.max(3,620*lb/TOTAL);
+    h+='<rect x="'+sx+'" y="22" width="'+sw+'" height="16" rx="3" style="fill:'+col.refs+';stroke:'+col.ref+';stroke-width:1.5;opacity:'+(soltado?.4:1)+'"/>';
+    h+='<text x="10" y="50" style="font-size:10px">byte 0</text><text x="630" y="50" text-anchor="end" style="font-size:10px">byte '+num(TOTAL)+'</text>';
+    h+='<text x="'+Math.min(520,Math.max(10,sx))+'" y="50" style="font-size:10px;fill:'+col.ref+'">línea '+(i+1)+': empieza en el byte '+num(ini)+'</text>';
+    if(soltado)h+='<text x="320" y="34" text-anchor="middle" style="fill:'+col.warm+';font-weight:700;font-size:10px">texto liberado</text>';
+    // 2) la línea ampliada
+    h+='<path d="M'+sx+' 38L10 66M'+(sx+sw)+' 38L630 66" style="stroke:'+col.line+';stroke-width:1" fill="none"/>';
+    const esc=620/lb;
+    f.forEach((c,k)=>{
+      const x=10+c.off*esc,w=Math.max(4,c.len*esc-1);
+      const esRef=c.ref&&!copia?true:false;
+      const apagado=soltado&&!copia&&c.ref;
+      h+='<rect x="'+x+'" y="68" width="'+w+'" height="26" rx="3" style="fill:'+(c.ref?col.refs:col.vals)+';stroke:'+(apagado?col.warm:(c.ref?col.ref:col.val))+';stroke-width:1.6'+(apagado?';stroke-dasharray:4 3':'')+'"/>';
+      const ly=108+(k%2)*12;
+      h+='<text x="'+(x+w/2)+'" y="'+ly+'" text-anchor="middle" style="font-size:10px;fill:'+(c.ref?col.ref:col.val)+'">'+c.n+'</text>';
+    });
+    h+='<text x="10" y="64" style="font-size:10px">la línea ampliada, '+lb+' bytes</text>';
+    // 3) copias
+    if(copia){
+      h+='<text x="10" y="148" style="font-size:10px;fill:'+col.warm+'">bloques nuevos: cada campo de texto se copia a su propio String</text>';
+      let n=0;
+      f.filter(c=>c.ref).forEach(c=>{
+        const x=10+c.off*esc,w=Math.max(4,c.len*esc-1);
+        h+='<rect x="'+x+'" y="156" width="'+w+'" height="26" rx="3" style="fill:'+col.paper+';stroke:'+col.warm+';stroke-width:1.6"/>';
+        h+='<path d="M'+(x+w/2)+' 94L'+(x+w/2)+' 154" style="stroke:'+col.warm+';stroke-width:1;stroke-dasharray:3 3" fill="none"/>';
+        n++;
+      });
+    }else{
+      h+='<text x="10" y="150" style="font-size:10px;fill:'+col.ref+'">sin bloques nuevos: cada &amp;str guarda solo un puntero y una longitud, y apunta a la línea de arriba</text>';
+    }
+    $('#r5l3-svg').innerHTML=h;
+    // tabla
+    const tb=$('#r5l3-tab').querySelector('tbody');
+    tb.innerHTML=f.map(c=>{
+      let donde;
+      if(c.ref&&!copia)donde='puntero = texto + '+num(ini+c.off)+(soltado?' (¡el texto ya no existe!)':'');
+      else if(c.ref&&copia)donde='copia en un bloque nuevo (otra dirección)';
+      else donde='valor ya convertido: '+c.txt;
+      const tipo=c.ref?(copia?'String':'&str'):c.tipo;
+      return '<tr><td>'+c.n+'</td><td>'+tipo+'</td><td>'+donde+'</td><td>'+c.len+'</td></tr>';
+    }).join('');
+    const refs=f.filter(c=>c.ref),by=refs.reduce((a,c)=>a+c.len,0),T=totales();
+    $('#r5l3-d1').className='r5l3-dato '+(copia?'r5l3-mal':'r5l3-bien');$('#r5l3-d1').firstChild.textContent=copia?refs.length:0;
+    $('#r5l3-d2').className='r5l3-dato '+(copia?'r5l3-mal':'r5l3-bien');$('#r5l3-d2').firstChild.textContent=copia?by:0;
+    $('#r5l3-d3').className='r5l3-dato '+(copia?'r5l3-mal':'r5l3-bien');$('#r5l3-d3').firstChild.textContent=copia?T.b:0;
+    let m='';
+    if(!soltado){
+      m=copia?'Cada campo de texto se copia a un <code>String</code> propio: <b>'+refs.length+' reservas</b> de memoria para esta línea y <b>'+T.b+'</b> para las 12 ('+num(T.y)+' bytes copiados). A cambio, las copias no dependen del original.'
+              :'Ningún campo se copia: cada <code>&amp;str</code> es un puntero a la línea original más una longitud. <b>0 reservas</b>, también en las 12 líneas. El precio: el texto tiene que seguir vivo mientras se use la <code>Linea</code>. Prueba «Soltar el texto original».';
+    }else if(copia){
+      m='<span class="ok">Sin problema:</span> las copias son dueñas de su propio texto, así que el original se puede soltar. Memoria extra pagada: '+T.b+' reservas.';
+    }else{
+      m='<span class="warn">El compilador no lo permite.</span> Cada <code>&amp;str</code> apunta dentro de <code>texto</code>, y soltarlo dejaría los punteros apuntando a memoria liberada.';
+    }
+    $('#r5l3-out').innerHTML=m;
+    const er=$('#r5l3-err');
+    if(soltado&&!copia){
+      er.style.display='block';
+      er.textContent='error[E0505]: cannot move out of `texto` because it is borrowed\n --> src/main.rs:6:10\n  |\n4 |     let texto = String::from("2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms");\n  |         ----- binding `texto` declared here\n5 |     let linea = leer_linea(&texto).unwrap();\n  |                            ------ borrow of `texto` occurs here\n6 |     drop(texto);\n  |          ^^^^^ move out of `texto` occurs here\n7 |     println!("{}", linea.servicio);\n  |                    -------------- borrow later used here';
+    }else{er.style.display='none';er.textContent='';}
+  }
+  poblar.addEventListener('change',()=>{soltado=false;pintar();});
+  $('#r5l3-modo').addEventListener('change',pintar);
+  $('#r5l3-soltar').addEventListener('click',()=>{soltado=true;pintar();});
+  $('#r5l3-rein').addEventListener('click',()=>{soltado=false;poblar.value=4;$('#r5l3-modo').value='s';pintar();});
+  new MutationObserver(pintar).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+  if(window.matchMedia)window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',pintar);
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="05-lab-4"]');
+  const $=s=>raiz.querySelector(s);
+  const css=n=>getComputedStyle(raiz).getPropertyValue(n).trim();
+  const NOMBRES='abcdefghij';
+  let H,cod,n,msg,sig;
+  function iniciar(){
+    H=[{id:'a',t:'rc',vivo:true}];
+    cod=[{s:'let a = Rc::new(String::from("pedidos"));'}];
+    sig=1;
+    msg='<code>Rc::new</code> crea el bloque con el valor y un contador en 1: <code>a</code> es el único dueño.';
+    pintar();
+  }
+  const fuertes=()=>H.filter(h=>h.t==='rc'&&h.vivo).length;
+  const debiles=()=>H.filter(h=>h.t==='weak'&&h.vivo).length;
+  let liberadoEn=0,bloqueFuera=false;
+  const vivoRc=()=>H.find(h=>h.t==='rc'&&h.vivo);
+  function nuevoId(){while(sig<NOMBRES.length&&H.some(h=>h.id===NOMBRES[sig]))sig++;return sig<NOMBRES.length?NOMBRES[sig++]:null;}
+  function nomW(){let k=1;while(H.some(h=>h.id==='w'+k))k++;return 'w'+k;}
+  function linea(s,extra){cod.push({s:s,e:extra||''});}
+  function chequearLiberado(){
+    if(fuertes()===0&&!liberadoEn){liberadoEn=cod.length;msg+=' Los fuertes llegaron a 0: el valor se libera en la línea '+liberadoEn+'.';}
+    if(fuertes()===0&&debiles()===0&&!bloqueFuera){bloqueFuera=true;msg+=' Y sin <code>Weak</code> el bloque entero se devuelve al sistema.';}
+  }
+  function clonar(){
+    const o=vivoRc();if(!o){msg='No queda ningún dueño vivo desde donde clonar: el valor ya se liberó.';pintar();return;}
+    if(H.length>=8){msg='Para que se lea bien, el laboratorio se limita a 8 variables. Suelta alguna.';pintar();return;}
+    const id=nuevoId();if(!id){msg='Ya no hay más nombres: suelta alguna variable.';pintar();return;}
+    H.push({id:id,t:'rc',vivo:true});
+    linea('let '+id+' = Rc::clone(&'+o.id+');');
+    msg='<code>Rc::clone</code> no copia el valor: suma 1 al contador y crea otro dueño, <code>'+id+'</code>.';
+    pintar();
+  }
+  function debil(){
+    const o=vivoRc();if(!o){msg='<code>downgrade</code> necesita un <code>Rc</code> vivo desde el cual partir.';pintar();return;}
+    if(H.length>=8){msg='El laboratorio se limita a 8 variables. Suelta alguna.';pintar();return;}
+    const id=nomW();
+    H.push({id:id,t:'weak',vivo:true});
+    linea('let '+id+' = Rc::downgrade(&'+o.id+');');
+    msg='<code>downgrade</code> crea un <code>Weak</code>: suma 1 a los débiles y <b>no</b> a los fuertes. No mantiene vivo el valor.';
+    pintar();
+  }
+  function subir(){
+    const w=H.find(h=>h.t==='weak'&&h.vivo);
+    if(!w){msg='Primero crea un <code>Weak</code> con <code>Rc::downgrade</code>.';pintar();return;}
+    if(fuertes()>0){
+      if(H.length>=8){msg='El laboratorio se limita a 8 variables. Suelta alguna.';pintar();return;}
+      const id=nuevoId();if(!id){msg='Ya no hay más nombres: suelta alguna variable.';pintar();return;}
+      H.push({id:id,t:'rc',vivo:true});
+      linea('let '+id+' = '+w.id+'.upgrade();','// Some(Rc)');
+      msg='<code>upgrade</code> devuelve <code>Some(Rc)</code> porque todavía hay dueños: y ese <code>Rc</code> nuevo cuenta como un fuerte más.';
+    }else{
+      linea('let _ = '+w.id+'.upgrade();','// None');
+      msg='<code>upgrade</code> devuelve <code>None</code>: el valor ya no existe. Eso es lo que hace útil a <code>Weak</code>: se puede preguntar sin mantenerlo vivo.';
+    }
+    pintar();
+  }
+  function soltar(id){
+    const h=H.find(x=>x.id===id);if(!h||!h.vivo)return;
+    h.vivo=false;
+    linea('drop('+id+');');
+    msg=h.t==='rc'?'<code>drop('+id+')</code> resta 1 a los fuertes.':'<code>drop('+id+')</code> resta 1 a los débiles.';
+    chequearLiberado();
+    pintar();
+  }
+  function pintar(){
+    // código
+    const c=$('#r5l4-cod');
+    c.innerHTML=cod.map((l,k)=>'<div class="r5l4-fila'+((k===cod.length-1)?' r5l4-cur':'')+'"><i>'+(k+1)+'</i>'+l.s.replace(/&/g,'&amp;').replace(/</g,'&lt;')+(l.e?'<em>'+l.e+'</em>':'')+'</div>').join('');
+    c.scrollTop=c.scrollHeight;
+    // pila
+    $('#r5l4-pila').innerHTML=H.map(h=>h.vivo
+      ?'<button type="button" class="r5l4-var'+(h.t==='weak'?' r5l4-w':'')+'" data-v="'+h.id+'" data-soltar="'+h.id+'" aria-label="Soltar '+h.id+'"><b>'+h.id+'</b><span>'+(h.t==='rc'?'Rc':'Weak')+'</span></button>'
+      :'<div class="r5l4-var r5l4-x" data-v="'+h.id+'"><b>'+h.id+'</b><span>soltada</span></div>').join('');
+    // montículo
+    const f=fuertes(),d=debiles();
+    const muerto=f===0,fuera=bloqueFuera;
+    $('#r5l4-mont').innerHTML='<div class="r5l4-bloque'+(fuera?' r5l4-fuera':muerto?' r5l4-muerto':'')+'" data-b="B"><div class="r5l4-cont"><div><b>'+f+'</b><span>fuertes</span></div><div><b>'+d+'</b><span>débiles</span></div></div><div class="r5l4-val">"pedidos"</div><small>'+(fuera?'bloque devuelto al sistema':muerto?'valor liberado en la línea '+liberadoEn+(d>0?' (el bloque sigue por los Weak)':''):'vivo mientras los fuertes sean más que 0')+'</small></div>';
+    $('#r5l4-out').innerHTML=msg+' <b>Contadores: '+f+' fuertes, '+d+' débiles.</b>';
+    $('#r5l4-clon').disabled=!vivoRc();$('#r5l4-deb').disabled=!vivoRc();
+    $('#r5l4-up').disabled=!H.some(h=>h.t==='weak'&&h.vivo);
+    $('#r5l4-pila').querySelectorAll('[data-soltar]').forEach(b=>b.addEventListener('click',()=>soltar(b.getAttribute('data-soltar'))));
+    flechas();
+  }
+  function flechas(){
+    const mem=$('#r5l4-mem'),svg=$('#r5l4-fl'),mr=mem.getBoundingClientRect();
+    const t=mem.querySelector('[data-b="B"]');if(!t)return;
+    const rt=t.getBoundingClientRect();
+    const col={rc:css('--good'),weak:css('--accent')};
+    let h='<defs>'+['rc','weak'].map(k=>'<marker id="r5l4-m-'+k+'" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:'+col[k]+'"/></marker>').join('')+'</defs>';
+    const vivos=H.filter(x=>x.vivo);
+    vivos.forEach((x,k)=>{
+      const o=mem.querySelector('[data-v="'+x.id+'"]');if(!o)return;
+      const ro=o.getBoundingClientRect();
+      const x1=ro.right-mr.left,y1=ro.top+ro.height/2-mr.top,x2=rt.left-mr.left,y2=rt.top-mr.top+14+Math.min(rt.height-28,k*10)*1;
+      const dx=Math.max(14,(x2-x1)/2);
+      h+='<path d="M'+x1+' '+y1+' C'+(x1+dx)+' '+y1+' '+(x2-dx)+' '+y2+' '+(x2-2)+' '+y2+'" fill="none" style="stroke:'+col[x.t]+';stroke-width:2'+(x.t==='weak'?';stroke-dasharray:5 4':'')+'" marker-end="url(#r5l4-m-'+x.t+')"/>';
+    });
+    svg.setAttribute('viewBox','0 0 '+mr.width+' '+mr.height);
+    svg.innerHTML=h;
+  }
+  $('#r5l4-clon').addEventListener('click',clonar);
+  $('#r5l4-deb').addEventListener('click',debil);
+  $('#r5l4-up').addEventListener('click',subir);
+  $('#r5l4-rein').addEventListener('click',()=>{liberadoEn=0;bloqueFuera=false;iniciar();});
+  window.addEventListener('resize',flechas);
+  new MutationObserver(pintar).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+  if(window.matchMedia)window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',pintar);
+  iniciar();
+})();
+</script>
+</body>
+</html>

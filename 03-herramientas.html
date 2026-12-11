@@ -1,0 +1,714 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Herramientas · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="herramientas">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 03 DE 11</span><h1>Herramientas: rustup, cargo y compañía</h1><p class="lede">Antes de escribir la primera línea del analizador, Gonzalo Zambrano necesita que Rust esté instalado, que el proyecto se cree y se compile con un comando, y que el compilador le hable de forma que se entienda. Este capítulo es el único del curso que instala Rust: recorre rustup (las versiones), cargo (proyectos y dependencias), los dos modos de compilar, rustfmt y clippy (formato y consejos) y, sobre todo, cómo leer los mensajes del compilador. Al final tendrás el analizador compilado y medido en depuración y en release.</p></header>
+<section><div class="prose"><p>Gonzalo Zambrano, ingeniero de plataforma de Tienda Ejemplo, va a escribir el analizador de registros con el que leerá la noche del incidente INC-118 (el número del ticket de incidente de <a href="https://aaramirez.github.io/devops/10-sre.html" target="_blank" rel="noopener">DevOps</a>; el <a href="https://aaramirez.github.io/rust/01-por-que-rust.html" target="_blank" rel="noopener">capítulo 1</a> cuenta qué pasó). Antes de la primera línea de Rust necesita tres cosas: tenerlo instalado, poder crear y compilar un proyecto con un solo comando y entender al compilador cuando se queje. Y se va a quejar, porque Rust es estricto a propósito: es el que verifica por ti lo que en C descubrirías en producción.</p><p>Lo curioso es cuánto se ha cuidado esa conversación. Muchos lenguajes tienen un compilador y, aparte, un montón de herramientas que cada equipo arma a su manera. Rust trae las suyas de serie y todas se llaman igual en cualquier computadora. Este capítulo las recorre, y es el único del curso que explica cómo instalar Rust: los demás lo dan por hecho y te remiten aquí.</p></div></section>
+<section><h2><code>rustup</code>: versiones estable, beta y <i>nightly</i></h2><div class="analogia"><b>Imagínalo así</b><p>Piensa en la tienda de aplicaciones de tu celular: instala una aplicación, la mantiene al día y, si hace falta, te deja elegir otra versión sin tocar el resto del teléfono. <code>rustup</code> hace lo mismo con Rust, y además deja tener varias versiones instaladas a la vez: una principal para trabajar y otras para probar.</p></div><div class="prose"><p><b><code>rustup</code></b> es el instalador y gestor de versiones de Rust: baja el compilador y sus herramientas, las mantiene al día y deja cambiar de versión con un comando. Lo que instala se llama <b>cadena de herramientas</b> (<i>toolchain</i>): el compilador <code>rustc</code>, el gestor de proyectos <code>cargo</code>, la biblioteca estándar y las demás piezas de la figura. Elegir de cuál <b>canal</b> (<i>channel</i>) viene es lo que más usarás de <code>rustup</code>; son los tres trenes del <a href="https://aaramirez.github.io/rust/01-por-que-rust.html" target="_blank" rel="noopener">capítulo 1</a>:</p><ul><li><b>stable</b> (estable): la que usa casi todo el mundo y la que se instala por omisión. Sale cada seis semanas.</li><li><b>beta</b>: la que será la próxima estable; sirve para que los proyectos comprueben que no se les rompe nada.</li><li><b>nightly</b> (nocturna): se compila cada noche, con funciones todavía no estabilizadas. Es para quien desarrolla el propio Rust o necesita una función experimental.</li></ul></div><figure class="fig fig-arquitectura" id="03-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:738px" role="img" aria-label="De rustup a tu programa. A la izquierda, rustup, el instalador y gestor de versiones, que ofrece los canales stable, beta y nightly o una versión exacta como 1.85.0. Instala una cadena de herramientas (toolchain), el recuadro del centro, que contiene rustc (el compilador), cargo (proyectos y dependencias), rustfmt (el formato), clippy (el linter), rust-std (la biblioteca estándar), rust-docs (la documentación) y rust-analyzer (el componente que entiende Rust dentro del editor). A la derecha, tu terminal le habla a cargo con comandos como cargo run, y tu editor le habla a rust-analyzer.">
+<defs>
+<marker id="f03d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f03d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f03d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f03d1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="70" width="190" height="110" rx="8" class="d-oper" />
+<text x="115" y="105" class="t t-b k-oper" text-anchor="middle" >rustup</text>
+<text x="115" y="128" class="t t-s t-m" text-anchor="middle" >instala, actualiza</text>
+<text x="115" y="144" class="t t-s t-m" text-anchor="middle" >y cambia versiones</text>
+<text x="115" y="168" class="t t-s t-mono" text-anchor="middle" >rustup update</text>
+<rect x="20" y="215" width="190" height="130" rx="8" class="caja" />
+<text x="115" y="238" class="t t-xs t-m" text-anchor="middle" >CANALES Y VERSIONES</text>
+<text x="115" y="264" class="t t-s t-mono" text-anchor="middle" >stable</text>
+<text x="115" y="284" class="t t-s t-mono" text-anchor="middle" >beta</text>
+<text x="115" y="304" class="t t-s t-mono" text-anchor="middle" >nightly</text>
+<text x="115" y="324" class="t t-s t-mono" text-anchor="middle" >1.85.0 (una exacta)</text>
+<path d="M210 125H248" class="ln" marker-end="url(#f03d1-a)" />
+<text x="229" y="117" class="t t-xs t-m" text-anchor="middle" >instala</text>
+<rect x="250" y="25" width="390" height="355" rx="8" class="d-casa" />
+<text x="445" y="50" class="t t-b k-casa" text-anchor="middle" >Cadena de herramientas (toolchain)</text>
+<text x="445" y="67" class="t t-s t-mono t-m" text-anchor="middle" >stable 1.100.1</text>
+<rect x="270" y="85" width="170" height="52" rx="8" class="c-red" />
+<text x="355" y="108" class="t t-b t-mono" text-anchor="middle" >rustc</text>
+<text x="355" y="125" class="t t-xs t-m" text-anchor="middle" >el compilador</text>
+<rect x="450" y="85" width="170" height="52" rx="8" class="c-enl" />
+<text x="535" y="108" class="t t-b t-mono" text-anchor="middle" >cargo</text>
+<text x="535" y="125" class="t t-xs t-m" text-anchor="middle" >proyectos y dependencias</text>
+<rect x="270" y="150" width="170" height="52" rx="8" class="c-apl" />
+<text x="355" y="173" class="t t-b t-mono" text-anchor="middle" >rustfmt</text>
+<text x="355" y="190" class="t t-xs t-m" text-anchor="middle" >el formato del código</text>
+<rect x="450" y="150" width="170" height="52" rx="8" class="c-apl" />
+<text x="535" y="173" class="t t-b t-mono" text-anchor="middle" >clippy</text>
+<text x="535" y="190" class="t t-xs t-m" text-anchor="middle" >el linter que enseña</text>
+<rect x="270" y="215" width="170" height="52" rx="8" class="caja" />
+<text x="355" y="238" class="t t-b t-mono" text-anchor="middle" >rust-std</text>
+<text x="355" y="255" class="t t-xs t-m" text-anchor="middle" >la biblioteca estándar</text>
+<rect x="450" y="215" width="170" height="52" rx="8" class="caja" />
+<text x="535" y="238" class="t t-b t-mono" text-anchor="middle" >rust-docs</text>
+<text x="535" y="255" class="t t-xs t-m" text-anchor="middle" >la documentación local</text>
+<rect x="270" y="285" width="350" height="70" rx="8" class="c-tra" />
+<text x="445" y="311" class="t t-b t-mono" text-anchor="middle" >rust-analyzer</text>
+<text x="445" y="330" class="t t-xs t-m" text-anchor="middle" >el editor entiende Rust: errores mientras escribes,</text>
+<text x="445" y="344" class="t t-xs t-m" text-anchor="middle" >ir a la definición, sugerencias. Es un componente aparte.</text>
+<rect x="700" y="85" width="180" height="70" rx="8" class="d-sis" />
+<text x="790" y="113" class="t t-b k-sis" text-anchor="middle" >Tu terminal</text>
+<text x="790" y="135" class="t t-s t-mono t-m" text-anchor="middle" >cargo run · cargo fmt</text>
+<path d="M700 120H622" class="ln" marker-end="url(#f03d1-a)" />
+<rect x="700" y="285" width="180" height="70" rx="8" class="d-sis" />
+<text x="790" y="313" class="t t-b k-sis" text-anchor="middle" >Tu editor</text>
+<text x="790" y="335" class="t t-s t-m" text-anchor="middle" >VS Code, Zed, Vim…</text>
+<path d="M700 320H622" class="ln" marker-end="url(#f03d1-a)" />
+</svg></div><figcaption><b>De rustup a tu programa.</b> A la izquierda, <code>rustup</code> instala y actualiza. En el centro, la cadena de herramientas con sus piezas: el compilador <code>rustc</code>, el gestor <code>cargo</code>, <code>rustfmt</code>, <code>clippy</code>, la biblioteca estándar, la documentación y, como componente aparte, <code>rust-analyzer</code>. A la derecha, tu terminal le habla a <code>cargo</code> y tu editor, a <code>rust-analyzer</code>.</figcaption></figure><div class="prose"><p>Los trenes, la promesa de estabilidad y las ediciones se explicaron en el <a href="https://aaramirez.github.io/rust/01-por-que-rust.html" target="_blank" rel="noopener">capítulo 1</a> (con su figura y un laboratorio que cuenta trenes). Lo que toca aquí es lo propio de <code>rustup</code>: a diciembre de 2026 la estable es la <b>1.100.1</b>, y la beta, la 1.101. Cada proyecto declara su edición en <code>Cargo.toml</code>, y aquí usamos la 2024.</p><p>Algunos comandos de <code>rustup</code> que conviene conocer (la guía <code>guia/cap03.md</code> del proyecto trae lo que imprime cada uno):</p><ul><li><code>rustup update</code> baja la última versión del canal que uses.</li><li><code>rustup show</code> dice cuál cadena de herramientas está activa.</li><li><code>rustup component add rust-analyzer</code> agrega una pieza que no viene de serie.</li><li><code>cargo +beta build</code> compila una vez con otro canal, sin cambiar el que usas siempre.</li><li>Un archivo <code>rust-toolchain.toml</code> en la carpeta del proyecto fija la versión de ese proyecto, y <code>rustup</code> la usa sola, descargándola si no la tiene. Es la forma de que todo un equipo compile con lo mismo.</li></ul><p>En Windows hay una decisión al instalar. Para producir un <code>.exe</code>, Rust necesita un <b>enlazador</b> (<i>linker</i>), un programa que une las piezas compiladas. La instalación recomendada (la cadena <code>msvc</code>, de <i>Microsoft Visual C++</i>) usa el de Visual Studio, y <code>rustup-init.exe</code> ofrece instalarlo por ti; la licencia de la edición Community de Visual Studio no cubre cualquier uso empresarial, así que en una empresa conviene confirmar cuál edición corresponde. La alternativa es la cadena <code>gnu</code> (<code>stable-x86_64-pc-windows-gnu</code>), que trae su propio enlazador y no necesita Visual Studio: es la que usa este curso en su máquina de pruebas, y para lo que haremos funciona igual.</p></div></section>
+<section><h2><code>cargo new</code>, <code>cargo build</code> y <code>cargo run</code></h2><div class="analogia"><b>Imagínalo así</b><p>Un jefe de obra no coloca ladrillos ni mezcla cemento: lee los planos, pide los materiales al proveedor, llama al albañil y revisa que la obra quede donde debe. <b><code>cargo</code></b> hace eso con tu programa: lee el plano (<code>Cargo.toml</code>), baja las bibliotecas que necesitas, llama al compilador y deja el resultado en su carpeta. Quien viene de Python lo conoce como <code>pip</code> más <code>venv</code> más <code>pytest</code> en uno; quien viene de JavaScript, como <code>npm</code>; quien viene de Go, como el comando <code>go</code>.</p></div><div class="prose"><p>Un proyecto se crea con un comando:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo new saludo</code><button type="button" class="copiar">Copiar</button></div></div></div><p><code>cargo</code> crea la carpeta <code>saludo/</code> con un <code>Cargo.toml</code>, un <code>src/main.rs</code> con un «Hello, world!» ya escrito, un <code>.gitignore</code> y, si tienes <code>git</code>, un repositorio. Los tres comandos del día a día:</p><ul><li><b><code>cargo build</code></b> compila y deja el ejecutable en <code>target/debug/</code>.</li><li><b><code>cargo run</code></b> compila (si hace falta) y lo corre.</li><li><b><code>cargo check</code></b> solo verifica que el código sea válido, sin generar el ejecutable. Es el más rápido, y el que <code>rust-analyzer</code> corre en segundo plano mientras escribes.</li></ul><p>Un <b>crate</b> (<i>crate</i>, «caja») es la unidad de compilación y de publicación de Rust: o una biblioteca o un programa. <code>saludo</code> es un crate de programa (tiene <code>src/main.rs</code>); el analizador del curso es un crate de biblioteca (<code>src/lib.rs</code>) con programas de ejemplo al lado, en <code>examples/</code>, que se corren con <code>cargo run --example nombre</code>. Un <b>paquete</b> (<i>package</i>) es lo que describe un <code>Cargo.toml</code>, y puede contener uno o varios crates.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Instala Rust, comprueba la versión y corre tu primer programa</h3></div><p>Vas a instalar <code>rustup</code> (si aún no lo tienes), crear un proyecto nuevo y correrlo. Necesitas conexión a internet y algunos cientos de MB libres. En Windows, <code>rustup-init.exe</code> (desde <code>https://rustup.rs/</code>) es la alternativa a <code>winget</code> (el instalador de programas por línea de comandos de Windows); la ventana que abre te hace preguntas: la opción 1, la instalación por omisión, sirve. Si ya tienes Rust, salta al segundo bloque.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>winget install Rustlang.Rustup</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Cierra la terminal y ábrela otra vez para que encuentre <code>cargo</code>. Después:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>rustc --version</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo --version</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>rustup show</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo new saludo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd saludo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota la versión que imprime <code>rustc --version</code> (a diciembre de 2026 es <code>rustc 1.100.1 (20ddd0171 2026-11-25)</code> o una más nueva).</span></li><li><span>Mira qué dice <code>rustup show</code> en «active toolchain».</span></li><li><span>Abre <code>saludo/Cargo.toml</code> y <code>saludo/src/main.rs</code>. Cambia el mensaje y vuelve a correr <code>cargo run</code>.</span></li></ol><p><b>Qué observar:</b> la primera vez que corres <code>cargo run</code>, imprime <code>Compiling saludo</code>; la segunda, solo <code>Finished</code> y <code>Running</code>, porque no hay nada nuevo que compilar. En <code>target/debug/</code> aparece el ejecutable. Todo esto sale idéntico en Windows, macOS y Linux: es lo que hace que un equipo comparta instrucciones sin variantes por sistema.</p></div></section>
+<section><h2><code>Cargo.toml</code>, crates.io y las versiones semánticas</h2><div class="prose"><p>El archivo <code>Cargo.toml</code> (<b>TOML</b>, <i>Tom's Obvious Minimal Language</i>, es un formato de configuración sencillo, de secciones y <code>clave = valor</code>) es el plano del proyecto. El del analizador, resumido:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">[package]</span>
+<span class="ln">name = "analizador"</span>
+<span class="ln">version = "0.1.0"</span>
+<span class="ln">edition = "2024"</span>
+<span class="ln">rust-version = "1.85"</span>
+<span class="ln"></span>
+<span class="ln">[dependencies]</span>
+<span class="ln"></span>
+<span class="ln">[dev-dependencies]</span>
+<span class="ln">anyhow = "1.0.105"</span>
+<span class="ln">rayon = "1.12.0"</span>
+<span class="ln">thiserror = "2.0.21"</span>
+<span class="ln">tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>[package]</code> da el nombre, la versión del propio proyecto, la edición del lenguaje y <code>rust-version</code>, la versión mínima de Rust que el proyecto promete soportar (el curso pide 1.85 o más nueva, la primera con la edición 2024). <code>[dependencies]</code> lista las bibliotecas que el programa necesita; está vacía porque la biblioteca del analizador no depende de nada. <code>[dev-dependencies]</code> son las que solo usan los ejemplos y las pruebas, no quien use el analizador desde otro proyecto. Las líneas con <code>features</code> activan partes opcionales de una biblioteca.</p></div><figure class="fig fig-arquitectura" id="03-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:738px" role="img" aria-label="El proyecto y lo que hace cargo. A la izquierda, el árbol de carpetas de un proyecto creado con cargo new: Cargo.toml (la receta), Cargo.lock (las versiones exactas que se usaron), src/main.rs (tu código) y target/ (lo que cargo fabrica, con las carpetas debug y release). A la derecha, cargo lee Cargo.toml, baja las dependencias de crates.io y las guarda en una caché en la carpeta .cargo, llama a rustc para compilar y escribe el resultado en target/.">
+<defs>
+<marker id="f03d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f03d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f03d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f03d2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="20" width="360" height="380" rx="8" class="caja" />
+<text x="40" y="52" class="t t-b t-mono" text-anchor="start" >saludo/</text>
+<text x="40" y="80" class="t t-mono" text-anchor="start" style="white-space:pre">├── Cargo.toml</text>
+<text x="215" y="80" class="t t-s t-m" text-anchor="start" >la receta del proyecto</text>
+<text x="40" y="112" class="t t-mono" text-anchor="start" style="white-space:pre">├── Cargo.lock</text>
+<text x="215" y="112" class="t t-s t-m" text-anchor="start" >las versiones exactas usadas</text>
+<text x="40" y="144" class="t t-mono" text-anchor="start" style="white-space:pre">├── .gitignore</text>
+<text x="215" y="144" class="t t-s t-m" text-anchor="start" >dice que target/ no se sube</text>
+<text x="40" y="176" class="t t-mono" text-anchor="start" style="white-space:pre">├── src/</text>
+<text x="40" y="208" class="t t-mono" text-anchor="start" style="white-space:pre">│   └── main.rs</text>
+<text x="215" y="208" class="t t-s t-m" text-anchor="start" >tu código</text>
+<text x="40" y="240" class="t t-mono" text-anchor="start" style="white-space:pre">└── target/</text>
+<text x="215" y="240" class="t t-s t-m" text-anchor="start" >lo que cargo fabrica</text>
+<text x="40" y="272" class="t t-mono" text-anchor="start" style="white-space:pre">    ├── debug/</text>
+<text x="215" y="272" class="t t-s t-m" text-anchor="start" >cargo build</text>
+<text x="40" y="304" class="t t-mono" text-anchor="start" style="white-space:pre">    └── release/</text>
+<text x="215" y="304" class="t t-s t-m" text-anchor="start" >cargo build --release</text>
+<text x="40" y="360" class="t t-xs t-m" text-anchor="start" >El nombre y la edición salen de Cargo.toml.</text>
+<text x="40" y="378" class="t t-xs t-m" text-anchor="start" >Lo de target/ se puede borrar: cargo lo vuelve a fabricar.</text>
+<rect x="470" y="150" width="130" height="70" rx="8" class="c-enl" />
+<text x="535" y="180" class="t t-b t-mono" text-anchor="middle" >cargo</text>
+<text x="535" y="202" class="t t-xs t-m" text-anchor="middle" >el director</text>
+<rect x="700" y="40" width="180" height="80" rx="8" class="d-inet" />
+<text x="790" y="70" class="t t-b k-inet" text-anchor="middle" >crates.io</text>
+<text x="790" y="90" class="t t-xs t-m" text-anchor="middle" >el registro público</text>
+<text x="790" y="104" class="t t-xs t-m" text-anchor="middle" >de crates</text>
+<rect x="700" y="150" width="180" height="70" rx="8" class="c-red" />
+<text x="790" y="180" class="t t-b t-mono" text-anchor="middle" >rustc</text>
+<text x="790" y="202" class="t t-xs t-m" text-anchor="middle" >el compilador</text>
+<rect x="470" y="305" width="270" height="60" rx="8" class="caja" />
+<text x="605" y="330" class="t t-mono t-b" text-anchor="middle" >~/.cargo/registry</text>
+<text x="605" y="350" class="t t-xs t-m" text-anchor="middle" >caché de lo que ya se bajó</text>
+<path d="M380 96C420 96 430 170 468 175" class="ln" marker-end="url(#f03d2-a)" />
+<text x="420" y="140" class="t t-xs t-m" text-anchor="middle" >lee</text>
+<path d="M600 165C640 150 650 100 698 90" class="ln" marker-end="url(#f03d2-a)" />
+<text x="545" y="120" class="t t-xs t-m" text-anchor="middle" >baja las dependencias</text>
+<path d="M600 185H698" class="ln" marker-end="url(#f03d2-a)" />
+<text x="650" y="178" class="t t-xs t-m" text-anchor="middle" >compila</text>
+<path d="M535 220V303" class="ln" marker-end="url(#f03d2-a)" />
+<text x="565" y="292" class="t t-xs t-m" text-anchor="start" >guarda</text>
+<path d="M790 220V258H384" class="ln ln-d" marker-end="url(#f03d2-a)" />
+<text x="640" y="250" class="t t-xs t-m" text-anchor="middle" >escribe el ejecutable en target/</text>
+</svg></div><figcaption><b>El proyecto y lo que hace <code>cargo</code>.</b> A la izquierda, las carpetas de un proyecto recién creado: <code>Cargo.toml</code> (la receta), <code>Cargo.lock</code> (las versiones exactas), <code>src/main.rs</code> (tu código) y <code>target/</code> (lo que <code>cargo</code> fabrica, con <code>debug/</code> y <code>release/</code>). A la derecha, <code>cargo</code> lee <code>Cargo.toml</code>, baja las dependencias de crates.io a una caché, llama a <code>rustc</code> y deja el resultado en <code>target/</code>.</figcaption></figure><div class="prose"><p><b>crates.io</b> es el registro público donde la comunidad publica sus crates, y <code>docs.rs</code> genera y publica la documentación de cada uno. Cuando una dependencia aparece en <code>Cargo.toml</code>, <code>cargo</code> la baja de ahí, la compila y la enlaza. Agregar una es un comando (<code>cargo add rand</code>) o una línea. El registro se anunció unos seis meses antes de Rust 1.0 y desde entonces es el centro del ecosistema. Conviene recordar que cualquiera puede publicar un crate, así que las dependencias de un proyecto serio se eligen y se revisan, como cualquier código ajeno.</p><p>Las versiones siguen la <b>versión semántica</b> (<i>semantic versioning</i>, SemVer): tres números, <code>MAJOR.MINOR.PATCH</code>. El primero sube cuando algo se rompe, el segundo cuando se agrega algo compatible y el tercero cuando se corrige un error. Cuando escribes <code>rayon = "1.12.0"</code> en realidad pides «<code>1.12.0</code> o una más nueva que sea compatible», es decir, cualquier <code>1.x.y</code> desde la 1.12.0 pero no la 2.0.0. Así <code>cargo</code> puede aplicarte correcciones sin romperte el programa. Es lo que se llama requisito de <b>caret</b> (<code>^1.12.0</code>), el que se usa si no escribes nada más. Hay una excepción importante: mientras el primer número es 0, cada versión del medio puede romper, así que <code>0.2.3</code> acepta hasta antes de la <code>0.3.0</code>.</p></div><figure class="fig fig-comparacion" id="03-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 480" style="min-width:738px" role="img" aria-label="Versiones semánticas en Cargo. Arriba, el número MAJOR.MINOR.PATCH: el primero sube cuando algo se rompe, el segundo cuando se agrega algo compatible y el tercero cuando se corrige un error. Abajo, tres líneas de versiones con el rango que acepta cada requisito. Escribir 1.2.3 acepta de la 1.2.3 hasta antes de la 2.0.0. Escribir 0.2.3 acepta de la 0.2.3 hasta antes de la 0.3.0, porque en la serie 0 cada minor puede romper. Escribir ~1.2.3 acepta de la 1.2.3 hasta antes de la 1.3.0.">
+<defs>
+<marker id="f03d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f03d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f03d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f03d3-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="40" y="14" width="260" height="50" rx="8" class="caja" />
+<text x="170" y="36" class="t t-b t-mono" text-anchor="middle" >MAJOR</text>
+<text x="170" y="54" class="t t-xs t-m" text-anchor="middle" >algo se rompe</text>
+<rect x="320" y="14" width="260" height="50" rx="8" class="caja" />
+<text x="450" y="36" class="t t-b t-mono" text-anchor="middle" >MINOR</text>
+<text x="450" y="54" class="t t-xs t-m" text-anchor="middle" >algo nuevo, compatible</text>
+<rect x="600" y="14" width="260" height="50" rx="8" class="caja" />
+<text x="730" y="36" class="t t-b t-mono" text-anchor="middle" >PATCH</text>
+<text x="730" y="54" class="t t-xs t-m" text-anchor="middle" >un error corregido</text>
+<text x="450" y="86" class="t t-b t-mono" text-anchor="middle" style="font-size:18px;letter-spacing:.1em">1  .  2  .  3</text>
+<text x="20" y="119" class="t t-b t-mono" text-anchor="start" >version = "1.2.3"</text>
+<text x="20" y="137" class="t t-xs t-m" text-anchor="start" >es ^1.2.3: de la 1.2.3 a antes de la 2.0.0</text>
+<rect x="220" y="151" width="460" height="28" rx="6" class="c-enl" />
+<text x="450.0" y="170" class="t t-s k-enl" text-anchor="middle" >las acepta</text>
+<path d="M60 195L860 195" class="ln" />
+<path d="M100 189L100 201" class="ln" />
+<text x="100" y="217" class="t t-s t-mono t-m" text-anchor="middle" >1.2.2</text>
+<path d="M240 189L240 201" class="ln" />
+<text x="240" y="217" class="t t-s t-mono t-b" text-anchor="middle" >1.2.3</text>
+<path d="M380 189L380 201" class="ln" />
+<text x="380" y="217" class="t t-s t-mono t-b" text-anchor="middle" >1.2.9</text>
+<path d="M520 189L520 201" class="ln" />
+<text x="520" y="217" class="t t-s t-mono t-b" text-anchor="middle" >1.3.0</text>
+<path d="M660 189L660 201" class="ln" />
+<text x="660" y="217" class="t t-s t-mono t-b" text-anchor="middle" >1.9.5</text>
+<path d="M800 189L800 201" class="ln" />
+<text x="800" y="217" class="t t-s t-mono t-m" text-anchor="middle" >2.0.0</text>
+<text x="20" y="239" class="t t-b t-mono" text-anchor="start" >version = "0.2.3"</text>
+<text x="20" y="257" class="t t-xs t-m" text-anchor="start" >es ^0.2.3: de la 0.2.3 a antes de la 0.3.0</text>
+<rect x="220" y="271" width="180" height="28" rx="6" class="c-enl" />
+<text x="310.0" y="290" class="t t-s k-enl" text-anchor="middle" >las acepta</text>
+<path d="M60 315L860 315" class="ln" />
+<path d="M100 309L100 321" class="ln" />
+<text x="100" y="337" class="t t-s t-mono t-m" text-anchor="middle" >0.2.2</text>
+<path d="M240 309L240 321" class="ln" />
+<text x="240" y="337" class="t t-s t-mono t-b" text-anchor="middle" >0.2.3</text>
+<path d="M380 309L380 321" class="ln" />
+<text x="380" y="337" class="t t-s t-mono t-b" text-anchor="middle" >0.2.9</text>
+<path d="M520 309L520 321" class="ln" />
+<text x="520" y="337" class="t t-s t-mono t-m" text-anchor="middle" >0.3.0</text>
+<path d="M660 309L660 321" class="ln" />
+<text x="660" y="337" class="t t-s t-mono t-m" text-anchor="middle" >0.9.0</text>
+<path d="M800 309L800 321" class="ln" />
+<text x="800" y="337" class="t t-s t-mono t-m" text-anchor="middle" >1.0.0</text>
+<text x="20" y="359" class="t t-b t-mono" text-anchor="start" >version = "~1.2.3"</text>
+<text x="20" y="377" class="t t-xs t-m" text-anchor="start" >de la 1.2.3 a antes de la 1.3.0</text>
+<rect x="220" y="391" width="180" height="28" rx="6" class="c-enl" />
+<text x="310.0" y="410" class="t t-s k-enl" text-anchor="middle" >las acepta</text>
+<path d="M60 435L860 435" class="ln" />
+<path d="M100 429L100 441" class="ln" />
+<text x="100" y="457" class="t t-s t-mono t-m" text-anchor="middle" >1.2.2</text>
+<path d="M240 429L240 441" class="ln" />
+<text x="240" y="457" class="t t-s t-mono t-b" text-anchor="middle" >1.2.3</text>
+<path d="M380 429L380 441" class="ln" />
+<text x="380" y="457" class="t t-s t-mono t-b" text-anchor="middle" >1.2.9</text>
+<path d="M520 429L520 441" class="ln" />
+<text x="520" y="457" class="t t-s t-mono t-m" text-anchor="middle" >1.3.0</text>
+<path d="M660 429L660 441" class="ln" />
+<text x="660" y="457" class="t t-s t-mono t-m" text-anchor="middle" >1.9.5</text>
+<path d="M800 429L800 441" class="ln" />
+<text x="800" y="457" class="t t-s t-mono t-m" text-anchor="middle" >2.0.0</text>
+</svg></div><figcaption><b>Qué acepta cada requisito.</b> Arriba, las tres partes del número de versión. Abajo, tres rectas de versiones con la banda de las que cada requisito acepta: <code>"1.2.3"</code> va de la 1.2.3 hasta antes de la 2.0.0; <code>"0.2.3"</code>, hasta antes de la 0.3.0; y <code>"~1.2.3"</code> (la tilde), solo hasta antes de la 1.3.0.</figcaption></figure><div class="prose"><p>Pero entonces, ¿cómo logras que el analizador compile hoy y dentro de un año con las mismas versiones, si <code>Cargo.toml</code> admite rangos? Con <b><code>Cargo.lock</code></b>: la primera vez que compilas, <code>cargo</code> elige las versiones exactas y las anota ahí (el analizador tiene 17 paquetes en su <code>Cargo.lock</code>, con la versión y la huella de cada uno). Las compilaciones siguientes usan esas, hasta que pidas <code>cargo update</code>. <code>Cargo.toml</code> dice qué se acepta; <code>Cargo.lock</code> dice qué se usó. <code>cargo new</code> deja <code>Cargo.lock</code> bajo control de versiones: para un programa es lo recomendado, porque así todo el equipo compila lo mismo.</p><p>Con la edición 2024, <code>cargo</code> además elige solo versiones de dependencias que soporten tu <code>rust-version</code>: al agregar <code>rand</code> en un proyecto vacío, imprimió «Locking 8 packages to highest Rust 1.100.1 compatible versions». Para ver el árbol completo de dependencias de un proyecto, <code>cargo tree</code>.</p></div><figure class="fig fig-flujo" id="03-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:760px" role="img" aria-label="Qué pasa cuando corres cargo build, en el tiempo. Participantes: tu terminal, cargo, crates.io, rustc y la carpeta target. Uno: escribes cargo build. Dos: cargo lee Cargo.toml y busca Cargo.lock. Tres y cuatro, solo la primera vez: cargo pide a crates.io las versiones y baja los crates de las dependencias. Cinco: cargo anota las versiones exactas en Cargo.lock. Seis: cargo llama a rustc, que compila primero las dependencias y después tu crate. Siete: rustc escribe el resultado en target. Ocho: cargo avisa en la terminal que terminó. A la derecha, las cuatro fases: leer el plano, resolver y bajar, compilar y guardar, y avisar.">
+<defs>
+<marker id="f03d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f03d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="15" y="14" width="110" height="38" rx="8" class="caja" />
+<text x="70" y="38" class="t t-b" text-anchor="middle">Tu terminal</text>
+<rect x="145" y="14" width="110" height="38" rx="8" class="c-enl" />
+<text x="200" y="38" class="t t-b t-mono" text-anchor="middle">cargo</text>
+<rect x="275" y="14" width="110" height="38" rx="8" class="d-inet" />
+<text x="330" y="38" class="t t-b k-inet" text-anchor="middle">crates.io</text>
+<rect x="405" y="14" width="110" height="38" rx="8" class="c-red" />
+<text x="460" y="38" class="t t-b t-mono" text-anchor="middle">rustc</text>
+<rect x="535" y="14" width="110" height="38" rx="8" class="caja" />
+<text x="590" y="38" class="t t-b t-mono" text-anchor="middle">target/</text>
+<line x1="70" y1="52" x2="70" y2="486" class="vida" />
+<line x1="200" y1="52" x2="200" y2="486" class="vida" />
+<line x1="330" y1="52" x2="330" y2="486" class="vida" />
+<line x1="460" y1="52" x2="460" y2="486" class="vida" />
+<line x1="590" y1="52" x2="590" y2="486" class="vida" />
+
+<text x="135" y="92" class="t t-s t-b" text-anchor="middle">① cargo build</text>
+<line x1="72" y1="100" x2="198" y2="100" class="ln" marker-end="url(#f03d4-a)" />
+
+<rect x="105" y="116" width="190" height="42" rx="6" class="caja" />
+<text x="200" y="134" class="t t-s t-b" text-anchor="middle">② lee Cargo.toml</text>
+<text x="200" y="149" class="t t-xs t-m" text-anchor="middle">y busca Cargo.lock</text>
+
+<text x="265" y="190" class="t t-s t-b" text-anchor="middle">③ pide las versiones</text>
+<line x1="202" y1="198" x2="328" y2="198" class="ln" style="stroke:var(--accent)" marker-end="url(#f03d4-b)" />
+<text x="265" y="214" class="t t-xs t-m" text-anchor="middle">solo la primera vez</text>
+
+<text x="265" y="248" class="t t-s t-b" text-anchor="middle">④ baja los crates</text>
+<line x1="328" y1="256" x2="202" y2="256" class="ln ln-d" style="stroke:var(--accent)" marker-end="url(#f03d4-b)" />
+<text x="265" y="272" class="t t-xs t-m" text-anchor="middle">a ~/.cargo/registry</text>
+
+<rect x="105" y="288" width="190" height="42" rx="6" class="caja" style="stroke:var(--accent)" />
+<text x="200" y="306" class="t t-s t-b" text-anchor="middle">⑤ anota Cargo.lock</text>
+<text x="200" y="321" class="t t-xs t-m" text-anchor="middle">la 2.ª vez ya existe</text>
+
+<text x="330" y="360" class="t t-s t-b" text-anchor="middle">⑥ compila</text>
+<line x1="202" y1="368" x2="458" y2="368" class="ln" marker-end="url(#f03d4-a)" />
+<text x="330" y="384" class="t t-xs t-m" text-anchor="middle">primero las dependencias y después tu crate</text>
+
+<text x="525" y="414" class="t t-s t-b" text-anchor="middle">⑦ escribe</text>
+<line x1="462" y1="422" x2="588" y2="422" class="ln" marker-end="url(#f03d4-a)" />
+<text x="525" y="438" class="t t-xs t-m" text-anchor="middle">target/debug/</text>
+
+<text x="135" y="468" class="t t-s t-b" text-anchor="middle">⑧ Finished</text>
+<line x1="198" y1="476" x2="72" y2="476" class="ln ln-d" marker-end="url(#f03d4-a)" />
+
+<rect x="672" y="82" width="215" height="86" rx="8" class="caja" />
+<text x="684" y="104" class="t t-s t-b" text-anchor="start">Leer el plano</text>
+<text x="684" y="122" class="t t-xs t-m" text-anchor="start">① y ②: siempre, en cada</text>
+<text x="684" y="136" class="t t-xs t-m" text-anchor="start">comando de cargo</text>
+<rect x="672" y="176" width="215" height="160" rx="8" class="caja" style="stroke:var(--accent)" />
+<text x="684" y="198" class="t t-s t-b" text-anchor="start">Resolver y bajar</text>
+<text x="684" y="216" class="t t-xs t-m" text-anchor="start">③ ④ ⑤: la primera vez, o</text>
+<text x="684" y="230" class="t t-xs t-m" text-anchor="start">cuando agregas una</text>
+<text x="684" y="244" class="t t-xs t-m" text-anchor="start">dependencia o pides</text>
+<text x="684" y="258" class="t t-xs t-m" text-anchor="start">cargo update. Si ya existe</text>
+<text x="684" y="272" class="t t-xs t-m" text-anchor="start">Cargo.lock, usa sus</text>
+<text x="684" y="286" class="t t-xs t-m" text-anchor="start">versiones y la caché, sin</text>
+<text x="684" y="300" class="t t-xs t-m" text-anchor="start">internet.</text>
+<rect x="672" y="344" width="215" height="100" rx="8" class="caja" />
+<text x="684" y="366" class="t t-s t-b" text-anchor="start">Compilar y guardar</text>
+<text x="684" y="384" class="t t-xs t-m" text-anchor="start">⑥ y ⑦: solo recompila lo que</text>
+<text x="684" y="398" class="t t-xs t-m" text-anchor="start">cambió; con --release, el</text>
+<text x="684" y="412" class="t t-xs t-m" text-anchor="start">resultado va a</text>
+<text x="684" y="426" class="t t-xs t-m" text-anchor="start">target/release/</text>
+<rect x="672" y="452" width="215" height="38" rx="8" class="caja" />
+<text x="684" y="475" class="t t-s t-b" text-anchor="start">Avisar: ⑧</text>
+</svg></div><figcaption><b>Qué hace <code>cargo build</code>, paso a paso.</b> Lee de arriba abajo; el tiempo corre hacia abajo y cada flecha numerada es un mensaje. ① Escribes <code>cargo build</code>. ② <code>cargo</code> lee <code>Cargo.toml</code> y busca <code>Cargo.lock</code>. ③ ④ ⑤ (en color) solo ocurren la primera vez, o al agregar una dependencia: <code>cargo</code> pide a crates.io las versiones, baja los crates a su caché y anota las versiones exactas en <code>Cargo.lock</code>; si el archivo ya existe, se saltan. ⑥ <code>cargo</code> llama a <code>rustc</code>, que compila primero las dependencias y después tu crate. ⑦ <code>rustc</code> escribe el resultado en <code>target/</code>. ⑧ <code>cargo</code> avisa en la terminal. A la derecha, las cuatro fases.</figcaption></figure></section>
+<section><h2>Compilación en modo depuración y en modo <i>release</i></h2><div class="analogia"><b>Imagínalo así</b><p>Escribir un libro tiene dos momentos. Mientras lo escribes imprimes borradores rápidos, con márgenes anchos y notas a lápiz: sirven para corregir, no para vender. Cuando está listo, mandas a la imprenta una edición cuidada, que tarda más en prepararse y se lee mejor. El <b>modo depuración</b> (<i>debug</i>) es el borrador; el modo <b><i>release</b></i> («lanzamiento»), la edición final.</p></div><div class="prose"><p><code>cargo build</code> y <code>cargo run</code> usan por omisión el <b>perfil</b> (<i>profile</i>) de depuración, llamado <code>dev</code>: compila rápido, no optimiza y deja dentro información para un depurador. Con <code>--release</code> se usa el perfil <code>release</code>, que le pide al compilador optimizar a fondo: el código tarda más en compilarse y corre mucho más rápido. Cada uno escribe en su carpeta: <code>target/debug/</code> y <code>target/release/</code>.</p></div><figure class="fig fig-comparacion" id="03-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 345" style="min-width:738px" role="img" aria-label="Depuración frente a release, medido en esta máquina con Rust 1.100.1. Tres paneles de barras. Ejecutar la criba de primos: unos 4 segundos en depuración y unos 0,3 en release. Compilar el analizador desde cero con sus dependencias: unos 16 segundos en depuración y unos 36 en release. Tamaño del ejecutable del analizador: unos 5,4 megabytes en depuración y unos 1,2 en release. Release ejecuta mucho más rápido y pesa menos, pero tarda más en compilarse.">
+<defs>
+<marker id="f03d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f03d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f03d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f03d5-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="14" width="270" height="270" rx="8" class="caja" />
+<text x="155" y="44" class="t t-b" text-anchor="middle" >Ejecutar la criba</text>
+<text x="34" y="84" class="t t-s t-m" text-anchor="start" >depuración</text>
+<rect x="34" y="92" width="240.0" height="44" rx="6" class="c-fis" />
+<text x="154.0" y="120" class="t t-b t-mono" text-anchor="middle" >4 s</text>
+<text x="34" y="176" class="t t-s t-m" text-anchor="start" >release</text>
+<rect x="34" y="184" width="18.0" height="44" rx="6" class="c-enl" />
+<text x="60.0" y="212" class="t t-b t-mono" text-anchor="start" >0,3 s</text>
+<text x="155" y="266" class="t t-xs t-m" text-anchor="middle" >menos es mejor</text>
+<rect x="320" y="14" width="270" height="270" rx="8" class="caja" />
+<text x="455" y="44" class="t t-b" text-anchor="middle" >Compilar desde cero</text>
+<text x="334" y="84" class="t t-s t-m" text-anchor="start" >depuración</text>
+<rect x="334" y="92" width="106.66666666666667" height="44" rx="6" class="c-fis" />
+<text x="387.3333333333333" y="120" class="t t-b t-mono" text-anchor="middle" >16 s</text>
+<text x="334" y="176" class="t t-s t-m" text-anchor="start" >release</text>
+<rect x="334" y="184" width="240.0" height="44" rx="6" class="c-enl" />
+<text x="454.0" y="212" class="t t-b t-mono" text-anchor="middle" >36 s</text>
+<text x="455" y="266" class="t t-xs t-m" text-anchor="middle" >menos es mejor</text>
+<rect x="620" y="14" width="270" height="270" rx="8" class="caja" />
+<text x="755" y="44" class="t t-b" text-anchor="middle" >Tamaño del ejecutable</text>
+<text x="634" y="84" class="t t-s t-m" text-anchor="start" >depuración</text>
+<rect x="634" y="92" width="239.99999999999997" height="44" rx="6" class="c-fis" />
+<text x="754.0" y="120" class="t t-b t-mono" text-anchor="middle" >5,4 MB</text>
+<text x="634" y="176" class="t t-s t-m" text-anchor="start" >release</text>
+<rect x="634" y="184" width="53.33333333333333" height="44" rx="6" class="c-enl" />
+<text x="695.3333333333334" y="212" class="t t-b t-mono" text-anchor="start" >1,2 MB</text>
+<text x="755" y="266" class="t t-xs t-m" text-anchor="middle" >menos es mejor</text>
+<text x="450" y="312" class="t t-xs t-m" text-anchor="middle" >Rust 1.100.1, Windows, 8 núcleos. Son medidas de una máquina: en la tuya cambian, la proporción se parece.</text>
+<text x="450" y="330" class="t t-xs t-m" text-anchor="middle" >«Desde cero» incluye compilar rayon, tokio y las demás dependencias de los ejemplos, una sola vez.</text>
+</svg></div><figcaption><b>Depuración frente a <i>release</i>, medido con Rust 1.100.1.</b> A la izquierda, ejecutar un cálculo largo (la criba de primos del ejemplo <code>cap03_criba</code>): unos 4 s en depuración y unos 0,3 s en <i>release</i>. Al centro, compilar el analizador desde cero con sus dependencias: unos 16 s frente a unos 36 s. A la derecha, el tamaño del ejecutable del analizador: unos 5,4 MB frente a unos 1,2 MB. Son medidas de una máquina con Windows y 8 núcleos: en la tuya cambian, la proporción se parece.</figcaption></figure><div class="prose"><p>Con el analizador la diferencia se ve igual: leer y resumir las 180.096 líneas del registro completo de la noche del incidente (unos 12 MB) tarda unos 0,3 s en depuración y unos 0,03 s en <i>release</i>, con la lectura incluida (la mide <code>examples/cap03_medir.rs</code>, dentro del propio programa). Unas diez veces menos. Y como en la cuenta del tiempo de compilar interviene todo, la primera compilación de los ejemplos tarda más porque <code>cargo</code> compila también <code>rayon</code>, <code>tokio</code> y las demás dependencias; las siguientes solo recompilan tu código (unos 1,8 s en depuración y unos 2,6 s en <i>release</i> después de tocar <code>src/lib.rs</code>).</p><p>La regla práctica es sencilla: <b>desarrolla en depuración, mide y entrega en <i>release</b></i>. Medir el rendimiento de un programa en depuración no dice nada útil. Y hay una diferencia que no es de velocidad sino de comportamiento: en depuración, un <b>desbordamiento de enteros</b> (<i>integer overflow</i>: sumar 1 a un <code>u8</code> que vale 255, que no cabe) detiene el programa con un <i>panic</i> (la parada de emergencia de Rust: el programa se detiene con un mensaje, <code>attempt to add with overflow</code>); en <i>release</i> el número da la vuelta en silencio y vale 0. Es la configuración por omisión de cada perfil (<code>overflow-checks</code>), y se puede cambiar en <code>Cargo.toml</code>, igual que <code>opt-level</code> y otros ajustes:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">[profile.release]</span>
+<span class="ln">opt-level = 3</span>
+<span class="ln">overflow-checks = true</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="lab" id="03-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Depuración frente a <i>release</i>: el mismo programa, su tamaño y su velocidad</h3></div><p class="hint">Elige un programa y pulsa «Ejecutar los dos»: las dos barras avanzan a la misma escala (la depuración tarda unos 6 s en pantalla) y ves cuál termina antes. La tabla de abajo da el comando, el tiempo de compilar y el tamaño del ejecutable. Marca la casilla del desbordamiento para ver qué hace cada modo con 255 + 1. Los números son los medidos en esta máquina con Rust 1.100.1 (los de «unos»); cambian un poco en cada corrida y en cada computadora. Con «Hola, mundo» nota que el ejecutable de depuración pesa unas cuatro veces más que el de <i>release</i>, aunque el programa es el mismo.</p><style>
+[id="03-lab-2"] .opciones{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+[id="03-lab-2"] .r3l2-svg{width:100%;max-width:640px;display:block;height:auto;font-family:var(--f-display)}
+[id="03-lab-2"] .r3l2-svg text{fill:var(--ink);font-size:12px}
+[id="03-lab-2"] .r3l2-svg .r3l2-m{fill:var(--muted);font-size:11px}
+[id="03-lab-2"] .r3l2-svg .r3l2-mono{font-family:var(--f-mono)}
+[id="03-lab-2"] .r3l2-svg .r3l2-pista{fill:var(--paper);stroke:var(--line);stroke-width:1.2}
+[id="03-lab-2"] .r3l2-svg .r3l2-dep{fill:var(--warm);opacity:.85}
+[id="03-lab-2"] .r3l2-svg .r3l2-rel{fill:var(--good);opacity:.9}
+[id="03-lab-2"] .r3l2-svg .r3l2-marca{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}
+[id="03-lab-2"] .r3l2-ov{margin-top:10px}
+[id="03-lab-2"] .r3l2-tabla{display:grid;grid-template-columns:auto 1fr 1fr;gap:4px 12px;font:12px/1.5 var(--f-mono);margin:10px 0}
+[id="03-lab-2"] .r3l2-tabla b{font-family:var(--f-display);font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+[id="03-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="opciones">
+  <label>Programa
+    <select id="r3l2-prog" aria-label="Programa que se compila y corre"></select></label>
+  <label><span><input type="checkbox" id="r3l2-ov"> Probar un desbordamiento de enteros (255 + 1 en un <code>u8</code>)</span></label>
+</div>
+<div class="btns" role="group" aria-label="Control de la carrera">
+  <button type="button" id="r3l2-ir">Ejecutar los dos</button>
+  <button type="button" id="r3l2-reiniciar">Reiniciar</button>
+</div>
+<svg class="r3l2-svg" id="r3l2-svg" viewBox="0 0 640 190" role="img" aria-label="Dos barras de progreso: la ejecución del mismo programa compilado en modo depuración y en modo release"></svg>
+<div class="r3l2-tabla" id="r3l2-tabla" aria-hidden="false"></div>
+<div class="readout texto" aria-live="polite"><span id="r3l2-out"></span></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mide el analizador en depuración y en <i>release</i></h3></div><p>Vas a compilar y correr el analizador de Gonzalo de las dos formas y a comparar. Necesitas Rust y el proyecto <code>analizador-rs</code> (<a href="https://aaramirez.github.io/rust/analizador-rs.zip" target="_blank" rel="noopener">descárgalo aquí</a> y descomprímelo). La primera corrida compila las dependencias de los ejemplos y necesita internet; puede tardar un minuto. Todo desde la raíz del proyecto.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --release --example generar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap03_medir</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap03_medir -- registros/pedidos-2026-11-27.log</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --release --example cap03_medir -- registros/pedidos-2026-11-27.log</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap03_criba</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --release --example cap03_criba</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>El primer comando crea el registro completo de la noche (180.096 líneas, unos 12 MB). El segundo analiza la muestra de 12 líneas.</span></li><li><span>Apunta el tiempo y el «modo» de cada corrida sobre el registro completo.</span></li><li><span>Compara el tamaño de los dos ejecutables en la carpeta <code>target</code>: en <code>target/debug/examples/</code> y en <code>target/release/examples/</code> busca <code>cap03_medir</code> (con <code>.exe</code> en Windows).</span></li></ol><p><b>Qué observar:</b> sobre la muestra de 12 líneas el tiempo es de 0 ms en los dos modos: el modo solo importa cuando hay trabajo. Sobre el registro completo, la versión <i>release</i> es varias veces más rápida (aquí, de unos 0,3 s a unos 0,03 s). La criba, que es más pesada, muestra una diferencia aún mayor. Tus cifras serán otras; si las dos son casi iguales, revisa que de verdad usaste <code>--release</code>.</p></div></section>
+<section><h2><code>rustfmt</code> y <code>clippy</code>: el formato y el linter</h2><div class="prose"><p>Dos herramientas más vienen con <code>rustup</code>. <b><code>rustfmt</code></b> es el formateador oficial: reescribe el código con un único estilo (sangrías, espacios, saltos de línea), así que el equipo no discute cómo se escribe. Se usa con <code>cargo fmt</code>, y <code>cargo fmt --check</code> solo avisa si algo estaría distinto, sin cambiarlo. Quien conozca Prettier, Black o <code>gofmt</code> ya sabe de qué va.</p><p><b><code>clippy</code></b> es un <b>linter</b> (<i>linter</i>, un revisor que busca construcciones sospechosas aunque compilen) con cientos de reglas, cada una con su explicación. Con un código que compila pero que se puede mejorar dice, por ejemplo, «el índice <code>i</code> solo se usa para indexar <code>lineas</code>: recorre con un iterador» o «compara con <code>is_empty()</code> en lugar de <code>len() == 0</code>». Se corre con <code>cargo clippy</code>, y <code>cargo clippy -- -D warnings</code> convierte cada aviso en un error, que es lo que se hace en una <b>integración continua</b> (<i>continuous integration</i>, CI: un servidor que corre las pruebas y las revisiones cada vez que alguien propone un cambio). Los avisos de <code>clippy</code> enseñan: cada uno trae un enlace a una página que explica por qué.</p><p>El proyecto del curso sigue una regla desde el principio, y Gonzalo la automatiza con tres comandos que corre antes de aceptar un cambio:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo fmt --check</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo clippy --all-targets -- -D warnings</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo test</code><button type="button" class="copiar">Copiar</button></div></div></div></div><div class="ml"><b>En la práctica</b><p>Los tres comandos de arriba son, casi tal cual, lo que corre la integración continua de muchos proyectos de Rust: formato, linter y pruebas. Si alguno falla, el cambio no entra. Como <code>cargo fmt</code> y <code>clippy</code> vienen con <code>rustup</code>, no hay que decidir qué herramienta usar ni configurar nada: la discusión sobre estilo termina el primer día. En un equipo mixto, es también lo que permite que alguien que llega de Python o de Java revise código de Rust sin saber todavía todos los detalles del lenguaje: el linter le señala lo que conviene mirar.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Prueba <code>rustfmt</code>, <code>clippy</code> y el modo <i>release</i> en el Rust Playground</h3></div><p>El <a href="https://play.rust-lang.org/" target="_blank" rel="noopener">Rust Playground</a> es un editor de Rust en el navegador, gratuito y sin registro. Pega este código, que compila pero está mal formateado y tiene costumbres que <code>clippy</code> corrige:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main(){</span>
+<span class="ln">let   lineas=vec!["a","b"];</span>
+<span class="ln">    for i in 0..lineas.len() { println!("{}",lineas[i]); }</span>
+<span class="ln">    if lineas.len() == 0 { println!("vacío"); }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps"><li><span>Pulsa <b>Run</b> y mira la salida. Al lado del botón hay un menú desplegable con <b>Build</b> (solo compilar), <b>Test</b> y otras opciones; y arriba, un botón que dice <code>debug</code>: ahí eliges entre <code>debug</code> y <code>release</code>.</span></li><li><span>Abre el menú <b>Tools</b> y elige <b>Rustfmt</b>: el código se reescribe con el formato oficial.</span></li><li><span>En <b>Tools</b>, elige <b>Clippy</b>: aparecen los avisos de <code>needless_range_loop</code>, <code>len_zero</code> y <code>useless_vec</code>, cada uno con su sugerencia.</span></li><li><span>Abre el menú desplegable de <b>Run</b>: además de Build y Test ofrece ver el ensamblador (<b>ASM</b>, <i>assembly</i>, las instrucciones del procesador), el <b>LLVM IR</b> (la representación intermedia de LLVM, la infraestructura que genera el código final) y el código intermedio (<b>MIR</b>, <i>Mid-level Intermediate Representation</i>, la forma en que el compilador representa tu programa antes de generar código), y <b>Wasm</b>. En <b>Tools</b> hay, además de Rustfmt y Clippy, <b>Miri</b> y <b>Expand macros</b>.</span></li></ol><p><b>Qué observar:</b> el formato y los consejos son los mismos que en tu terminal: viven en las herramientas, no en el editor. Los avisos de <code>clippy</code> terminan en un enlace a su explicación; ábrelos.</p></div></section>
+<section><h2>Los mensajes del compilador: cómo leerlos</h2><div class="prose"><p>Rust se hizo famoso por la calidad de sus mensajes de error: están pensados para explicar, no para acusar. Un mensaje siempre tiene la misma anatomía, y se lee igual aunque sea la primera vez que ves el error. Con un caso real, este programa:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main() {</span>
+<span class="ln">    let estado: u16 = "503";</span>
+<span class="ln">    println!("estado {estado}");</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>intenta guardar un texto (<code>"503"</code>) en una variable que declaró como número (<code>u16</code>, un entero sin signo de 16 bits). El compilador responde:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0308]: mismatched types</span>
+<span class="ln"> --&gt; src/main.rs:2:23</span>
+<span class="ln">  |</span>
+<span class="ln">2 |     let estado: u16 = "503";</span>
+<span class="ln">  |                 ---   ^^^^^ expected `u16`, found `&amp;str`</span>
+<span class="ln">  |                 |</span>
+<span class="ln">  |                 expected due to this</span>
+<span class="ln"></span>
+<span class="ln">For more information about this error, try `rustc --explain E0308`.</span>
+<span class="ln">error: could not compile `saludo` (bin "saludo") due to 1 previous error</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-esquema" id="03-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:760px" role="img" aria-label="Las partes de un mensaje del compilador. Un error real del programa let estado: u16 = &quot;503&quot;. Uno, la primera línea: la gravedad (error) con su código E0308 y un resumen. Dos, la flecha que da el archivo, la línea 2 y la columna 23. Tres, la línea de código con su número. Cuatro, el subrayado con ^^^^^ sobre lo que falla y la etiqueta: se esperaba u16 y se encontró &amp;str. Cinco, la pista secundaria con --- que explica de dónde viene la expectativa. Seis, la línea que invita a rustc --explain E0308 para leer la explicación larga. Siete, el resumen de cargo.">
+<defs>
+<marker id="f03d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f03d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f03d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f03d6-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="20" width="520" height="330" rx="8" class="caja" />
+<text x="36" y="52" class="t t-mono t-s t-b" text-anchor="start" style="white-space:pre">error[E0308]: mismatched types</text>
+<text x="522" y="52" class="t t-b k-apl" text-anchor="middle" >①</text>
+<text x="36" y="78" class="t t-mono t-s" text-anchor="start" style="white-space:pre"> --&gt; src/main.rs:2:23</text>
+<text x="522" y="78" class="t t-b k-apl" text-anchor="middle" >②</text>
+<text x="36" y="104" class="t t-mono t-s" text-anchor="start" style="white-space:pre">  |</text>
+<text x="36" y="130" class="t t-mono t-s" text-anchor="start" style="white-space:pre">2 |     let estado: u16 = "503";</text>
+<text x="522" y="130" class="t t-b k-apl" text-anchor="middle" >③</text>
+<text x="36" y="156" class="t t-mono t-s" text-anchor="start" style="white-space:pre">  |                 ---   ^^^^^ expected `u16`, found `&amp;str`</text>
+<text x="522" y="156" class="t t-b k-apl" text-anchor="middle" >④</text>
+<text x="36" y="182" class="t t-mono t-s" text-anchor="start" style="white-space:pre">  |                 |</text>
+<text x="36" y="208" class="t t-mono t-s" text-anchor="start" style="white-space:pre">  |                 expected due to this</text>
+<text x="522" y="208" class="t t-b k-apl" text-anchor="middle" >⑤</text>
+<text x="36" y="250" class="t t-mono t-s" text-anchor="start" style="white-space:pre">For more information about this error, try</text>
+<text x="36" y="270" class="t t-mono t-s" text-anchor="start" style="white-space:pre">`rustc --explain E0308`.</text>
+<text x="522" y="270" class="t t-b k-apl" text-anchor="middle" >⑥</text>
+<text x="36" y="312" class="t t-mono t-s" text-anchor="start" style="white-space:pre">error: could not compile `saludo` (bin "saludo")</text>
+<text x="36" y="332" class="t t-mono t-s" text-anchor="start" style="white-space:pre">due to 1 previous error</text>
+<text x="522" y="332" class="t t-b k-apl" text-anchor="middle" >⑦</text>
+<text x="570" y="52" class="t t-b k-apl" text-anchor="start" >①</text>
+<text x="595" y="52" class="t t-s" text-anchor="start" >Gravedad y código: error, y E0308</text>
+<text x="595" y="68" class="t t-s" text-anchor="start" >para buscarlo. Luego un resumen.</text>
+<text x="570" y="104" class="t t-b k-apl" text-anchor="start" >②</text>
+<text x="595" y="104" class="t t-s" text-anchor="start" >Dónde: archivo, línea 2, columna 23.</text>
+<text x="570" y="146" class="t t-b k-apl" text-anchor="start" >③</text>
+<text x="595" y="146" class="t t-s" text-anchor="start" >La línea de tu código, con su número.</text>
+<text x="570" y="186" class="t t-b k-apl" text-anchor="start" >④</text>
+<text x="595" y="186" class="t t-s" text-anchor="start" >^^^^^ marca lo que falla; la etiqueta</text>
+<text x="595" y="202" class="t t-s" text-anchor="start" >dice qué se esperaba y qué hay.</text>
+<text x="570" y="236" class="t t-b k-apl" text-anchor="start" >⑤</text>
+<text x="595" y="236" class="t t-s" text-anchor="start" >--- es una pista: de dónde viene</text>
+<text x="595" y="252" class="t t-s" text-anchor="start" >la expectativa (el tipo u16).</text>
+<text x="570" y="286" class="t t-b k-apl" text-anchor="start" >⑥</text>
+<text x="595" y="286" class="t t-s" text-anchor="start" >La explicación larga, con ejemplos,</text>
+<text x="595" y="302" class="t t-s" text-anchor="start" >sale con rustc --explain.</text>
+<text x="570" y="336" class="t t-b k-apl" text-anchor="start" >⑦</text>
+<text x="595" y="336" class="t t-s" text-anchor="start" >El resumen de cargo: cuántos errores</text>
+<text x="595" y="352" class="t t-s" text-anchor="start" >impidieron compilar.</text>
+<text x="450" y="396" class="t t-s t-m" text-anchor="middle" >Se lee de arriba abajo, y el primer error primero: los demás a veces son su consecuencia.</text>
+<text x="450" y="418" class="t t-xs t-m" text-anchor="middle" >En Windows la ruta se escribe src\main.rs; aquí la mostramos como en macOS y Linux.</text>
+</svg></div><figcaption><b>Las partes de un mensaje del compilador.</b> ① La gravedad (<code>error</code>), el código (<code>E0308</code>) y un resumen. ② La ubicación: archivo, línea y columna. ③ La línea de tu código. ④ El subrayado <code>^^^^^</code> sobre lo que falla, con la etiqueta de qué se esperaba y qué se encontró. ⑤ Una pista secundaria (<code>---</code>) que muestra de dónde viene la expectativa. ⑥ La invitación a leer la explicación larga con <code>rustc --explain</code>. ⑦ El resumen de <code>cargo</code>.</figcaption></figure><div class="prose"><p>(En Windows la ruta se escribe <code>src\main.rs</code>.) Unos hábitos que ahorran mucho tiempo:</p><ul><li><b>Lee de arriba abajo y arregla primero el primer error.</b> Muchos de los siguientes son consecuencia del primero y desaparecen solos.</li><li><b>Busca la etiqueta del subrayado</b>, la frase junto a los <code>^^^^^</code>. Casi siempre es la respuesta: aquí, «esperaba <code>u16</code>, encontró <code>&amp;str</code>».</li><li><b>Mira las líneas <code>help</code> y <code>note</code>.</b> A veces el compilador ya te dice cómo arreglarlo, hasta con el código corregido. Con un nombre mal escrito (<code>peticines</code>), propone la variable <code>peticiones</code>; con <code>texto.length()</code>, que quizás quisiste decir <code>len</code>.</li><li><b>Un aviso (<i>warning</i>) no impide compilar</b>, pero no lo ignores: suele ser un olvido. <code>cargo fix</code> aplica solo las sugerencias seguras.</li><li><b><code>rustc --explain E0308</code></b> imprime una explicación larga con ejemplos del código de error, y todos están también en el <a href="https://doc.rust-lang.org/error_codes/E0308.html" target="_blank" rel="noopener">índice de errores</a> del sitio oficial. El código es además la mejor palabra para buscar en internet.</li></ul><p>Este curso te va a mostrar los errores que más importan por ser los que protegen tu memoria: usar un valor después de moverlo (<code>E0382</code>, <a href="https://aaramirez.github.io/rust/04-ownership.html" target="_blank" rel="noopener">capítulo 4</a>) o tener dos préstamos que chocan (<a href="https://aaramirez.github.io/rust/05-prestamos-y-lifetimes.html" target="_blank" rel="noopener">capítulo 5</a>). Son los mismos mensajes, con la misma forma. Aprender a leerlos ahora es más de la mitad del trabajo de aprender Rust.</p></div><div class="lab" id="03-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Lee un error del compilador: cada parte del mensaje explicada</h3></div><p class="hint">Elige uno de los cuatro mensajes (tres errores y un aviso) y pasa el ratón por encima de cada parte, o tócala, o recórrelas con el teclado o con los botones de abajo. La lectura explica qué es: la gravedad, el código, la ubicación, el subrayado, la etiqueta, las pistas y ayudas. Los mensajes son los reales de Rust 1.100.1, con las rutas escritas como en macOS y Linux. Prueba el de <code>E0599</code>: es el de alguien que viene de Python y escribe <code>.length()</code>.</p><style>
+[id="03-lab-1"] .opciones{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+[id="03-lab-1"] .r3l1-msg{margin:0;padding:12px 14px;background:var(--paper);border:1px solid var(--line);border-radius:10px;font:12.5px/1.65 var(--f-mono);color:var(--ink);overflow-x:auto;white-space:pre;max-width:100%}
+[id="03-lab-1"] .r3l1-p{cursor:pointer;border-radius:3px;outline:none;padding:0 1px}
+[id="03-lab-1"] .r3l1-p:hover,[id="03-lab-1"] .r3l1-p:focus-visible{background:var(--accent-soft)}
+[id="03-lab-1"] .r3l1-p.r3l1-on{background:var(--accent-soft);box-shadow:0 0 0 1.5px var(--accent)}
+[id="03-lab-1"] .r3l1-sev-e{color:var(--warm);font-weight:700}
+[id="03-lab-1"] .r3l1-sev-w{color:var(--c-fis);font-weight:700}
+[id="03-lab-1"] .r3l1-cod{color:var(--warm);font-weight:700}
+[id="03-lab-1"] .r3l1-res{font-weight:700}
+[id="03-lab-1"] .r3l1-flecha{color:var(--accent);font-weight:700}
+[id="03-lab-1"] .r3l1-gut{color:var(--accent)}
+[id="03-lab-1"] .r3l1-marca{color:var(--warm);font-weight:700}
+[id="03-lab-1"] .r3l1-pista{color:var(--accent);font-weight:700}
+[id="03-lab-1"] .r3l1-ayuda{color:var(--good);font-weight:700}
+[id="03-lab-1"] .r3l1-mas{color:var(--good);font-weight:700}
+[id="03-lab-1"] .r3l1-menos{color:var(--warm)}
+[id="03-lab-1"] .r3l1-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+[id="03-lab-1"] .r3l1-chips button{font-size:.78rem;padding:5px 9px}
+[id="03-lab-1"] .r3l1-chips button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+[id="03-lab-1"] .readout.texto{display:block;line-height:1.55;min-height:5.2em}
+</style>
+<div class="opciones">
+  <label>Mensaje del compilador
+    <select id="r3l1-sel" aria-label="Mensaje del compilador"></select></label>
+</div>
+<p class="hint">Pasa el ratón por una parte del mensaje, o tócala, o usa el teclado (Tab) o los botones de abajo. Los mensajes son los reales de Rust 1.100.1 (con las rutas escritas como en macOS y Linux).</p>
+<pre class="r3l1-msg" id="r3l1-msg" role="group" aria-label="Mensaje del compilador, dividido en partes que se pueden explorar"></pre>
+<div class="r3l1-chips" id="r3l1-chips" role="group" aria-label="Partes del mensaje"></div>
+<div class="readout texto" aria-live="polite"><span id="r3l1-out"></span></div></div></section>
+<section><h2><code>rust-analyzer</code> en el editor</h2><div class="prose"><p>Hasta aquí todo fue en la terminal, pero casi nadie programa solo con ella. <b><code>rust-analyzer</code></b> es el servidor de lenguaje (<i>language server</i>) de Rust: un programa que corre en segundo plano y le explica el código a tu editor, por el protocolo estándar que casi todos los editores entienden. Desde Rust 1.64 (22 de septiembre de 2022) se instala como un componente más de <code>rustup</code> (<code>rustup component add rust-analyzer</code>).</p><p>Lo que aporta en el editor, y que se nota desde la primera hora:</p><ul><li><b>Errores y avisos mientras escribes</b>, con subrayado rojo y los mismos mensajes del compilador, sin esperar a compilar.</li><li><b>Anotaciones de tipo</b> en gris junto al código (<i>inlay hints</i>): muestra el tipo que Rust dedujo para cada variable. Ayuda mucho para entender los préstamos y los tipos de los siguientes capítulos.</li><li><b>Ir a la definición</b>, buscar usos, renombrar un nombre en todo el proyecto y completar código con sugerencias.</li><li><b>Botones para correr y depurar</b> sobre <code>main</code> y sobre cada prueba.</li><li><b>Autocompletar</b> que conoce los tipos: al escribir un punto después de una variable, ofrece solo los métodos que ese tipo tiene.</li></ul><p>En Visual Studio Code se instala con la extensión «rust-analyzer», y en otros editores (Zed, Neovim, Helix, los de JetBrains…) con su propio complemento o de serie. Cuando guardas, <code>rust-analyzer</code> ejecuta <code>cargo check</code> por detrás, así que el editor y la terminal siempre coinciden. Es el cierre natural del capítulo: las herramientas hablan el mismo idioma y se explican entre sí.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Tratar al compilador como un compañero que explica, no como un obstáculo.</b> El problema de Gonzalo era empezar: instalar, crear el proyecto y entender qué le dice la máquina. <code>rustup</code> instala y actualiza Rust con tres canales y un tren cada seis semanas; <code>cargo new</code>, <code>build</code>, <code>run</code> y <code>check</code> hacen todo el trabajo de proyecto; <code>Cargo.toml</code> pide dependencias con versiones semánticas y <code>Cargo.lock</code> fija las que se usaron; el modo depuración sirve para escribir y el <i>release</i>, para medir y entregar; <code>rustfmt</code> y <code>clippy</code> acaban con las discusiones de estilo y enseñan buenas costumbres; y cada mensaje del compilador trae su código, su ubicación, su etiqueta y, a menudo, la solución. En el <a href="https://aaramirez.github.io/rust/04-ownership.html" target="_blank" rel="noopener">capítulo 4</a>, el analizador abre su primer archivo y el compilador empieza a protegerte la memoria.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Cuál es la diferencia entre los canales stable, beta y nightly, y cada cuánto sale una versión estable?</summary><p>Stable es la versión oficial que usa casi todo el mundo; beta es la que será la próxima estable, en seis semanas de prueba; nightly se compila cada noche, con funciones experimentales. Una versión estable sale cada seis semanas.</p></details><details><summary>¿Para qué sirve un archivo <code>rust-toolchain.toml</code> en la carpeta de un proyecto?</summary><p>Para fijar la versión de Rust (y los componentes) de ese proyecto: <code>rustup</code> la usa sola, descargándola si hace falta, de modo que todo el equipo compile con lo mismo.</p></details><details><summary>¿Qué diferencia hay entre <code>cargo build</code>, <code>cargo run</code> y <code>cargo check</code>?</summary><p><code>build</code> compila y deja el ejecutable en <code>target/</code>, <code>run</code> compila (si hace falta) y lo corre, y <code>check</code> solo verifica que el código sea válido, sin generar el ejecutable: es el más rápido.</p></details><details><summary>En <code>Cargo.toml</code> escribes <code>rayon = "1.12.0"</code>. ¿Qué versiones acepta? ¿Y si escribes <code>"0.2.3"</code>?</summary><p>La primera acepta de la 1.12.0 hasta antes de la 2.0.0 (cualquier 1.x.y compatible). La segunda, de la 0.2.3 hasta antes de la 0.3.0, porque mientras el primer número es 0 cada versión del medio puede romper.</p></details><details><summary>¿Qué guarda <code>Cargo.lock</code> y qué diferencia tiene con <code>Cargo.toml</code>?</summary><p><code>Cargo.toml</code> dice qué versiones se aceptan (rangos); <code>Cargo.lock</code> dice las versiones exactas que se usaron en la última compilación, para que todo el equipo y cada máquina compilen lo mismo.</p></details><details><summary>¿Por qué no conviene medir la velocidad de un programa con <code>cargo run</code> a secas?</summary><p>Porque compila en modo depuración, sin optimizaciones: puede ser unas diez veces más lento que la versión <code>--release</code>. Hay que medir con <code>--release</code>.</p></details><details><summary>¿Qué pasa con <code>255u8 + 1</code> en un programa compilado en depuración y en uno compilado en <i>release</i>?</summary><p>En depuración, el programa se detiene con un <i>panic</i> («attempt to add with overflow»); en <i>release</i>, por omisión, el número da la vuelta y vale 0, sin avisar.</p></details><details><summary>Un compilador dice <code>error[E0425]: cannot find value </code>peticines<code> in this scope</code> y una línea <code>help: a local variable with a similar name exists</code>. ¿Qué haces?</summary><p>Mirar la línea <code>help</code>: propone <code>peticiones</code>, que es el nombre bien escrito. Se corrige la errata y se vuelve a compilar.</p></details><details><summary>¿Cuál es la diferencia entre <code>cargo fmt</code> y <code>cargo clippy</code>?</summary><p><code>cargo fmt</code> reescribe el formato del código (sangrías, espacios); <code>cargo clippy</code> no cambia nada: señala construcciones que compilan pero se pueden mejorar o que probablemente son errores.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué hace el enlazador con las bibliotecas del sistema (las de Visual C++ o las de mingw) y por qué la cadena <code>gnu</code> no necesita Visual Studio?<small>Pista: busca «Rust windows-gnu vs windows-msvc» y «mingw-w64».</small></li><li>¿Qué significan las partes de <code>x86_64-pc-windows-gnu</code> y en qué se diferencia de <code>x86_64-pc-windows-msvc</code>?<small>Pista: busca «target triple».</small></li><li>¿Cuánto espacio llega a ocupar <code>target/</code> en un proyecto grande, y qué hacen <code>cargo clean</code> y la variable <code>CARGO_TARGET_DIR</code> para controlarlo?<small>Pista: busca «cargo clean» y «CARGO_TARGET_DIR» en el libro de Cargo.</small></li><li>¿Qué hacen las opciones <code>lto</code> y <code>codegen-units</code> del perfil <i>release</i>, y por qué hacen más lenta la compilación pero más rápido el programa?<small>Pista: busca «Cargo profiles lto» en la referencia de Cargo.</small></li><li>¿Cómo se revisan las dependencias de un proyecto contra vulnerabilidades conocidas?<small>Pista: busca «RustSec advisory database» y «cargo-audit».</small></li><li>¿Qué es un <i>workspace</i> de Cargo y cuándo conviene tener varios crates en un mismo repositorio?<small>Pista: busca «Cargo workspaces» en el libro de Rust.</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://doc.rust-lang.org/book/ch01-00-getting-started.html" target="_blank" rel="noopener">El libro de Rust: instalación <small>el primer capítulo del libro oficial: instalar, «Hello, world!» y <code>cargo</code>, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/cargo/" target="_blank" rel="noopener">The Cargo Book <small>la guía y la referencia oficial de <code>cargo</code>, incluidos los perfiles y las versiones, en inglés</small></a><a class="vid" href="https://rust-lang.github.io/rustup/" target="_blank" rel="noopener">The rustup book <small>canales, componentes y <code>rust-toolchain.toml</code>, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/error_codes/E0308.html" target="_blank" rel="noopener">Índice de errores del compilador <small>una página por cada código <code>E0…</code>, con ejemplos; este es el de <code>E0308</code>, en inglés</small></a><a class="vid" href="https://rust-lang.github.io/rust-clippy/master/index.html" target="_blank" rel="noopener">Lista de reglas de Clippy <small>cada aviso, con su explicación y ejemplos, en inglés</small></a><a class="vid" href="https://rust-analyzer.github.io/" target="_blank" rel="noopener">Manual de rust-analyzer <small>cómo instalarlo en cada editor y qué ofrece, en inglés</small></a><a class="vid" href="https://semver.org/lang/es/" target="_blank" rel="noopener">Versionado semántico <small>la especificación de las versiones <code>MAJOR.MINOR.PATCH</code>, en español</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="03-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  // Medido con Rust 1.100.1 en una máquina con Windows y 8 núcleos. Son valores de «unos».
+  const PROGS=[
+    {n:'La criba de primos (cap03_criba)',cmd:'--example cap03_criba',dep:4000,rel:300,cd:'1,0 s',cr:'1,0 s',td:'5,2 MB',tr:'1,2 MB',
+     c:'Un cálculo largo: una criba de 20 millones de números y una cadena de iteradores de 100 millones.'},
+    {n:'El analizador sobre el registro completo (cap03_medir)',cmd:'--example cap03_medir -- registros/pedidos-2026-11-27.log',dep:300,rel:30,cd:'1,8 s',cr:'2,6 s',td:'5,4 MB',tr:'1,2 MB',
+     c:'Leer y resumir las 180.096 líneas del registro de la noche del incidente (unos 12 MB), con la lectura incluida.'},
+    {n:'Hola, mundo',cmd:'',dep:0,rel:0,cd:'0,6 s',cr:'0,4 s',td:'5,1 MB',tr:'1,2 MB',
+     c:'Imprimir una línea. No hay nada que optimizar: el tiempo de ejecución no se nota.'}
+  ];
+  const ns='http://www.w3.org/2000/svg';
+  const el=(n,a,t)=>{const e=document.createElementNS(ns,n);for(const k in a)e.setAttribute(k,a[k]);if(t!=null)e.textContent=t;return e;};
+  const fmt=ms=>(ms/1000).toFixed(ms>=1000?1:2).replace('.',',')+' s';
+  const sel=$('#r3l2-prog'),svg=$('#r3l2-svg'),tabla=$('#r3l2-tabla'),out=$('#r3l2-out'),ov=$('#r3l2-ov');
+  PROGS.forEach((p,i)=>{const o=document.createElement('option');o.value=i;o.textContent=p.n;sel.appendChild(o);});
+  let raf=0,t0=0,fase=0; // fase: 0 detenido, 1 corriendo, 2 terminado
+  const P=()=>PROGS[+sel.value];
+  function barras(frac){ // frac: tiempo simulado transcurrido (ms reales del programa)
+    const p=P();svg.textContent='';
+    const max=Math.max(p.dep,p.rel,1);
+    const X0=170,W=440;
+    [['Depuración','cargo run','r3l2-dep',p.dep,40],['Release','cargo run --release','r3l2-rel',p.rel,110]].forEach(b=>{
+      svg.appendChild(el('text',{x:10,y:b[4]+14,'class':'r3l2-mono'},b[0]));
+      svg.appendChild(el('text',{x:10,y:b[4]+30,'class':'r3l2-m r3l2-mono'},b[1]));
+      svg.appendChild(el('rect',{x:X0,y:b[4],width:W,height:34,rx:6,'class':'r3l2-pista'}));
+      const hecho=b[3]===0?(fase===0?0:1):Math.min(1,frac/b[3]);
+      const w=Math.max(0,W*hecho*(b[3]/max||1));
+      if(w>0)svg.appendChild(el('rect',{x:X0,y:b[4],width:w,height:34,rx:6,'class':b[2]}));
+      const fin=b[3]===0?'':(fase===0?'':(frac>=b[3]?fmt(b[3]):'…'));
+      svg.appendChild(el('text',{x:X0+Math.min(W-60,w+8),y:b[4]+22,'class':'r3l2-mono'},b[3]===0?(fase===2?'al instante':''):fin));
+    });
+    svg.appendChild(el('text',{x:170,y:176,'class':'r3l2-m'},p.dep===0?'La escala de la barra no importa: no hay trabajo que medir.':'Las dos barras comparten la escala: la más larga es la depuración.'));
+  }
+  function resumen(){
+    const p=P();
+    tabla.textContent='';
+    const fila=(a,b,c)=>{[a,b,c].forEach((t,i)=>{const e=document.createElement(i===0?'b':'span');e.textContent=t;tabla.appendChild(e);});};
+    fila('','Depuración','Release');
+    fila('Comando','cargo run '+p.cmd,'cargo run --release '+p.cmd);
+    fila('Compilar','unos '+p.cd+(p.n.indexOf('Hola')===0?' (proyecto nuevo)':' (tras un cambio)'),'unos '+p.cr);
+    fila('Ejecutable','unos '+p.td,'unos '+p.tr);
+    fila('Ejecutar',p.dep?'unos '+fmt(p.dep):'~0',(p.rel?'unos '+fmt(p.rel):'~0'));
+  }
+  function texto(){
+    const p=P();let t=p.c+' ';
+    if(p.dep>0){
+      const veces=Math.round(p.dep/p.rel);
+      t+='En depuración tarda unos '+fmt(p.dep)+' y en release unos '+fmt(p.rel)+': unas '+veces+' veces menos. ';
+      t+='A cambio, compilar en release tarda '+(p.n.indexOf('analizador')>0?'más (unos '+p.cr+' frente a unos '+p.cd+')':'parecido')+'. ';
+    }else{
+      t+='En depuración el ejecutable pesa unos '+p.td+' y en release unos '+p.tr+': la información para el depurador ocupa más de lo que ocupa tu programa. ';
+    }
+    if(ov.checked){
+      t+='Desbordamiento: en depuración el programa se detiene con «thread \'main\' panicked … attempt to add with overflow» y termina con código 101; en release imprime «255 + 1 = 0» y sigue, porque el contador da la vuelta en silencio. Es una diferencia de comportamiento, no solo de velocidad.';
+    }
+    out.textContent=t;
+  }
+  function parar(){if(raf)cancelAnimationFrame(raf);raf=0;}
+  function reiniciar(){parar();fase=0;barras(0);resumen();texto();}
+  function correr(){
+    parar();const p=P();
+    if(p.dep===0){fase=2;barras(0);texto();return;}
+    fase=1;
+    // La depuración tarda 6 s en pantalla; el tiempo del programa se escala en proporción.
+    const escala=p.dep/6000;t0=performance.now();
+    const paso=now=>{
+      const frac=(now-t0)*escala;
+      if(frac>=p.dep){fase=2;barras(p.dep);texto();raf=0;return;}
+      barras(frac);raf=requestAnimationFrame(paso);
+    };
+    raf=requestAnimationFrame(paso);
+  }
+  sel.addEventListener('change',reiniciar);
+  ov.addEventListener('change',texto);
+  $('#r3l2-ir').addEventListener('click',correr);
+  $('#r3l2-reiniciar').addEventListener('click',reiniciar);
+  reiniciar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="03-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  // Cada mensaje: lineas de segmentos [texto, clave, clase]. Las claves apuntan a las explicaciones.
+  const MENSAJES=[
+    {nombre:'E0308: tipos que no coinciden',
+     lineas:[
+       [['error','sev','r3l1-sev-e'],['[E0308]','cod','r3l1-cod'],[': mismatched types','res','r3l1-res']],
+       [[' --> ','flecha','r3l1-flecha'],['src/main.rs:2:23','donde','']],
+       [['  |','gut','r3l1-gut']],
+       [['2 |','num','r3l1-gut'],['     let estado: u16 = "503";','codigo','']],
+       [['  |','gut','r3l1-gut'],['                 ','',''],['---','pista','r3l1-pista'],['   ',''],['^^^^^','marca','r3l1-marca'],[' ',''],['expected `u16`, found `&str`','etiqueta','r3l1-marca']],
+       [['  |                 ','gut','r3l1-gut'],['|','pista','r3l1-pista']],
+       [['  |                 ','gut','r3l1-gut'],['expected due to this','pista','r3l1-pista']],
+       [['']],
+       [['For more information about this error, try `','explica',''],['rustc --explain E0308','explica','']],
+       [['error: could not compile `saludo` (bin "saludo") due to 1 previous error','cargo','r3l1-res']]
+     ],
+     partes:{
+       sev:['Gravedad','«error» detiene la compilación: no se genera ningún ejecutable hasta que lo arregles. Un «warning» (aviso) deja compilar y solo avisa.'],
+       cod:['Código del error','E0308 identifica este tipo de error. Es la mejor palabra para buscar: rustc --explain E0308 y el índice de errores del compilador lo explican con ejemplos.'],
+       res:['Resumen','Una frase: «mismatched types», los tipos no coinciden. Es lo primero que se lee, pero no lo único.'],
+       flecha:['La flecha','Anuncia la ubicación. En editores y terminales con enlaces, un clic sobre la ruta salta a ese punto.'],
+       donde:['Dónde','Archivo, línea y columna: src/main.rs, línea 2, columna 23. La columna 23 es donde empieza "503", el valor que no encaja.'],
+       gut:['Margen (la barra |)','Solo separa los números de línea del código. No es parte del programa.'],
+       num:['Número de línea','La línea 2 del archivo. Coincide con la ubicación de arriba.'],
+       codigo:['Tu código','La línea tal como la escribiste: let estado: u16 = "503"; declara un número entero sin signo de 16 bits (u16) y le da un texto.'],
+       marca:['Lo que falla (^^^^^)','Los ^ subrayan el valor culpable y la etiqueta dice qué pasó: se esperaba u16 (un número) y se encontró &str (un texto).'],
+       etiqueta:['Etiqueta del subrayado','Lo más útil de todo el mensaje: «expected u16, found &str». Dice qué esperaba el compilador y qué recibió.'],
+       pista:['Pista secundaria (---)','Rust marca además de dónde viene la expectativa: el tipo u16 que tú escribiste después de «estado». Así ves los dos extremos del conflicto.'],
+       explica:['Explicación larga','Escribe rustc --explain E0308 en la terminal para leer una explicación con ejemplos de este error. Todos los códigos tienen una.'],
+       cargo:['Resumen de cargo','Cargo cuenta cuántos errores impidieron compilar el paquete «saludo». Si arreglas el primero, a veces desaparecen los demás.']
+     },
+     orden:['sev','cod','res','flecha','donde','num','codigo','marca','etiqueta','pista','explica','cargo','gut']},
+    {nombre:'E0425: un nombre mal escrito',
+     lineas:[
+       [['error','sev','r3l1-sev-e'],['[E0425]','cod','r3l1-cod'],[': cannot find value `peticines` in this scope','res','r3l1-res']],
+       [[' --> ','flecha','r3l1-flecha'],['src/main.rs:3:20','donde','']],
+       [['  |','gut','r3l1-gut']],
+       [['3 |','num','r3l1-gut'],['     println!("{}", peticines);','codigo','']],
+       [['  |','gut','r3l1-gut'],['                    ',''],['^^^^^^^^^','marca','r3l1-marca'],[' ',''],['not found in this scope','etiqueta','r3l1-marca']],
+       [['  |','gut','r3l1-gut']],
+       [['help: a local variable with a similar name exists','ayuda','r3l1-ayuda']],
+       [['  |','gut','r3l1-gut']],
+       [['3 |','num','r3l1-gut'],['     println!("{}", peticiones);','sugerencia','']],
+       [['  |','gut','r3l1-gut'],['                          ',''],['+','mas','r3l1-mas']],
+       [['']],
+       [['For more information about this error, try `','explica',''],['rustc --explain E0425','explica','']],
+       [['error: could not compile `saludo` (bin "saludo") due to 1 previous error','cargo','r3l1-res']]
+     ],
+     partes:{
+       sev:['Gravedad','«error»: no compila. Es el nivel que más importa.'],
+       cod:['Código del error','E0425: un nombre que no existe donde se usa. Es el equivalente a un NameError de Python o un ReferenceError de JavaScript, pero aquí aparece antes de ejecutar nada.'],
+       res:['Resumen','No se encuentra el valor «peticines» en este ámbito. Rust te cita el nombre exacto que escribiste.'],
+       flecha:['La flecha','Anuncia la ubicación del problema.'],
+       donde:['Dónde','Línea 3, columna 20: ahí empieza la palabra «peticines».'],
+       gut:['Margen (la barra |)','Solo separa los números de línea del código.'],
+       num:['Número de línea','La línea del archivo donde está el problema (en la sugerencia, la misma línea corregida).'],
+       codigo:['Tu código','Tu línea tal cual: aquí se escribió «peticines» con una i de menos.'],
+       marca:['Lo que falla (^^^^^^^^^)','El subrayado cubre exactamente el nombre desconocido.'],
+       etiqueta:['Etiqueta del subrayado','«not found in this scope»: no existe en este ámbito. Un ámbito es la región del código donde un nombre es visible.'],
+       ayuda:['Ayuda (help)','Rust no solo se queja: encontró una variable local con un nombre parecido, «peticiones», y te la propone. Las líneas «help» son sugerencias de arreglo.'],
+       sugerencia:['La línea corregida','Cómo quedaría la línea si aceptas la sugerencia.'],
+       mas:['El signo +','Marca la letra que la sugerencia agrega: la «o» que faltaba.'],
+       explica:['Explicación larga','rustc --explain E0425 explica este error con ejemplos.'],
+       cargo:['Resumen de cargo','Cuenta los errores que impidieron compilar.']
+     },
+     orden:['sev','cod','res','flecha','donde','num','codigo','marca','etiqueta','ayuda','sugerencia','mas','explica','cargo','gut']},
+    {nombre:'E0599: un método que no existe',
+     lineas:[
+       [['error','sev','r3l1-sev-e'],['[E0599]','cod','r3l1-cod'],[': no method named `length` found for struct `String` in the current scope','res','r3l1-res']],
+       [[' --> ','flecha','r3l1-flecha'],['src/main.rs:3:26','donde','']],
+       [['  |','gut','r3l1-gut']],
+       [['3 |','num','r3l1-gut'],['     println!("{}", texto.length());','codigo','']],
+       [['  |','gut','r3l1-gut'],['                          ',''],['^^^^^^','marca','r3l1-marca']],
+       [['  |','gut','r3l1-gut']],
+       [['help: you might have meant to use `len`','ayuda','r3l1-ayuda']],
+       [['  |','gut','r3l1-gut']],
+       [['3 - ','menos','r3l1-menos'],['    println!("{}", texto.length());','sugerencia','']],
+       [['3 + ','mas','r3l1-mas'],['    println!("{}", texto.len());','sugerencia','']],
+       [['  |','gut','r3l1-gut']],
+       [['For more information about this error, try `','explica',''],['rustc --explain E0599','explica','']]
+     ],
+     partes:{
+       sev:['Gravedad','«error»: no compila.'],
+       cod:['Código del error','E0599: se llamó a un método que ese tipo no tiene.'],
+       res:['Resumen','No hay un método llamado «length» para el tipo String. Rust te dice el nombre que usaste y el tipo exacto.'],
+       flecha:['La flecha','Anuncia la ubicación.'],
+       donde:['Dónde','Línea 3, columna 26: donde empieza «length».'],
+       gut:['Margen (la barra |)','Solo separa los números de línea del código.'],
+       num:['Número de línea','La línea del problema.'],
+       codigo:['Tu código','Alguien que viene de Python o JavaScript escribe .length() por costumbre. En Rust el método de un String es .len().'],
+       marca:['Lo que falla (^^^^^^)','El subrayado cubre solo el nombre del método, no toda la línea.'],
+       ayuda:['Ayuda (help)','Rust adivina que querías decir «len», porque es un nombre muy parecido y sí existe para String.'],
+       sugerencia:['El cambio propuesto','Muestra la línea antes y después del arreglo, como un diff.'],
+       menos:['El signo −','La línea de arriba es la que se quita.'],
+       mas:['El signo +','La línea de abajo es la que se pone en su lugar.'],
+       explica:['Explicación larga','rustc --explain E0599 describe cuándo ocurre este error.']
+     },
+     orden:['sev','cod','res','flecha','donde','num','codigo','marca','ayuda','menos','mas','sugerencia','explica','gut']},
+    {nombre:'Un aviso (warning): variable sin usar',
+     lineas:[
+       [['warning','sev','r3l1-sev-w'],[': unused variable: `sin_usar`','res','r3l1-res']],
+       [[' --> ','flecha','r3l1-flecha'],['src/main.rs:2:9','donde','']],
+       [['  |','gut','r3l1-gut']],
+       [['2 |','num','r3l1-gut'],['     let sin_usar = 7;','codigo','']],
+       [['  |','gut','r3l1-gut'],['         ',''],['^^^^^^^^','marca','r3l1-marca'],[' ',''],['help: if this is intentional, prefix it with an underscore: `_sin_usar`','ayuda','r3l1-ayuda']],
+       [['  |','gut','r3l1-gut']],
+       [['  = ','gut','r3l1-gut'],['note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default','nota','']],
+       [['']],
+       [['warning: `saludo` (bin "saludo") generated 1 warning (run `cargo fix --bin "saludo" -p saludo` to apply 1 suggestion)','cargo','r3l1-res']],
+       [['    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.78s','fin','']]
+     ],
+     partes:{
+       sev:['Gravedad','«warning»: un aviso. El programa sí compila y corre; Rust solo te dice que algo huele raro.'],
+       res:['Resumen','Declaraste una variable y nunca la usaste.'],
+       flecha:['La flecha','Anuncia la ubicación.'],
+       donde:['Dónde','Línea 2, columna 9: el nombre de la variable.'],
+       gut:['Margen','Solo separa los números del código; el «=» introduce una nota.'],
+       num:['Número de línea','La línea 2.'],
+       codigo:['Tu código','Una variable que se llena y nadie lee suele ser un olvido o código sobrante.'],
+       marca:['Lo que falla (^^^^^^^^)','Subraya el nombre de la variable.'],
+       ayuda:['Ayuda (help)','Si lo hiciste a propósito, ponle un guion bajo delante (_sin_usar) y el aviso se apaga. Es una convención del lenguaje.'],
+       nota:['Nota','Explica qué regla del compilador (lint) dispara el aviso y que está activada por omisión. Se puede apagar con #[allow(unused_variables)].'],
+       cargo:['Resumen de cargo','Cuenta los avisos y ofrece cargo fix, que aplica solo las sugerencias seguras.'],
+       fin:['Finished','Aun con avisos, la compilación termina: «dev» es el perfil de depuración y 0,78 s fue lo que tardó.']
+     },
+     orden:['sev','res','flecha','donde','num','codigo','marca','ayuda','nota','cargo','fin','gut']}
+  ];
+  const sel=$('#r3l1-sel'),pre=$('#r3l1-msg'),chips=$('#r3l1-chips'),out=$('#r3l1-out');
+  MENSAJES.forEach((m,i)=>{const o=document.createElement('option');o.value=i;o.textContent=m.nombre;sel.appendChild(o);});
+  let actual=null;
+  function activar(k){
+    const m=MENSAJES[+sel.value];
+    pre.querySelectorAll('.r3l1-p').forEach(e=>e.classList.toggle('r3l1-on',e.dataset.k===k));
+    chips.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k?'true':'false'));
+    const p=m.partes[k];
+    if(!p){out.textContent='';return;}
+    out.textContent=p[0]+': '+p[1];
+  }
+  function dibujar(){
+    const m=MENSAJES[+sel.value];
+    pre.textContent='';chips.textContent='';
+    m.lineas.forEach((ln,i)=>{
+      ln.forEach(seg=>{
+        const [t,k,c]=seg;
+        if(k){
+          const s=document.createElement('span');
+          s.className='r3l1-p '+(c||'');s.dataset.k=k;s.tabIndex=0;s.textContent=t;
+          s.addEventListener('mouseenter',()=>activar(k));
+          s.addEventListener('focus',()=>activar(k));
+          s.addEventListener('click',()=>activar(k));
+          pre.appendChild(s);
+        }else{pre.appendChild(document.createTextNode(t));}
+      });
+      pre.appendChild(document.createTextNode('\n'));
+    });
+    m.orden.forEach(k=>{
+      if(!m.partes[k]||!pre.querySelector('[data-k="'+k+'"]'))return;
+      const b=document.createElement('button');b.type='button';b.dataset.k=k;b.textContent=m.partes[k][0];b.setAttribute('aria-pressed','false');
+      b.addEventListener('click',()=>activar(k));
+      chips.appendChild(b);
+    });
+    out.textContent='Elige una parte del mensaje para ver qué es.';
+  }
+  sel.addEventListener('change',dibujar);
+  dibujar();
+})();
+</script>
+</body>
+</html>

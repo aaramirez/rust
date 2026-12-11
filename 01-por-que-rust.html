@@ -1,0 +1,866 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Por qué Rust · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="por-que-rust">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 01 DE 11</span><h1>Por qué Rust: los errores de memoria de C y C++</h1><p class="lede">En 2006, el ascensor del edificio de un programador de Vancouver se descompuso otra vez y él se preguntó cómo era posible que nadie supiera hacer un ascensor que no se cayera por un error de software. Esa pregunta, según contó MIT Technology Review, fue el comienzo de Rust. Este capítulo explica el problema que Rust resuelve (los errores de memoria de C y C++), de dónde viene el lenguaje, qué prometió en 2015 y dónde se usa hoy. Lo vas a comprobar con el analizador de registros de Tienda Ejemplo: su primer programa y la lectura de la noche del incidente.</p></header>
+<section><div class="prose"><p>El viernes 27 de noviembre de 2026, Black Friday, dos réplicas del servicio <code>pedidos</code> de Tienda Ejemplo se quedaron sin conexión a la base de datos y respondieron <code>503</code> a una de cada cinco peticiones: 47 minutos y 14.100 peticiones malas (la historia completa está en <a href="https://aaramirez.github.io/devops/10-sre.html" target="_blank" rel="noopener">DevOps, cap. 10</a>). Gonzalo Zambrano, el ingeniero de plataforma que coordinó esa noche, quiere ahora leer el registro del incidente (el <b>INC-118</b>, el número del ticket de incidente) con calma: miles de líneas con la hora, el nivel, el servicio y la petición de cada una. Va a escribir un <b>analizador de registros</b> (<i>log analyzer</i>) y lo va a escribir en Rust.</p><p>No lo elige porque un programa así lo necesite: en Python se escribe en una tarde. Lo elige porque quiere un programa que lea doce megabytes de texto en una fracción de segundo, que nunca se caiga por una línea rara y que sea seguro dejar corriendo en un servidor. Y porque este curso usa el analizador como excusa para entender por qué Rust maneja la memoria de una manera distinta a casi todos los lenguajes. En este capítulo, el problema: qué falla en C y C++, qué hizo Rust al respecto y quién lo usa. Al final queda el primer programa del analizador, que ya lee una línea del incidente.</p><p>Si ya programas en Python, JavaScript, Java o Go, casi todo te va a sonar. No hace falta saber C: cuando aparezca, lo leemos línea a línea.</p></div></section>
+<section><h2>Los errores clásicos: usar memoria liberada, liberar dos veces, desbordar un búfer y el puntero nulo</h2><div class="prose"><p>Un programa guarda sus datos en <b>memoria</b> (<i>memory</i>): una tira enorme de casillas numeradas. Cuando necesita espacio, lo pide; cuando termina con él, lo devuelve. En lenguajes como Python o JavaScript, un programa del lenguaje (el intérprete o el <b>recolector de basura</b>, <i>garbage collector</i>) se ocupa de eso por ti. En <b>C</b>, un lenguaje de 1972 con el que están escritos el núcleo (<i>kernel</i>) de Linux y buena parte de Windows, y en <b>C++</b>, su sucesor, la mayoría de los navegadores, lo haces tú. Un <b>puntero</b> (<i>pointer</i>) es una variable que guarda la dirección de una casilla de memoria, no el dato mismo; y el <b>montículo</b> (<i>heap</i>) es la zona donde se piden bloques de tamaño que decides mientras el programa corre. El capítulo siguiente los explica a fondo; por ahora bastan estas dos ideas.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un casillero de gimnasio. Pides una llave (te dan un casillero), guardas tus cosas y, al salir, devuelves la llave. Todo funciona mientras cada uno haga su parte. Ahora imagina cuatro descuidos: ir a abrir un casillero que ya devolviste, devolver dos veces la misma llave, meter tus cosas tan al fondo que invaden el casillero de al lado, o presentar un papel con un número de casillero que no existe. Esos son, en orden, los cuatro errores clásicos de memoria.</p></div><div class="prose"><p>Veámoslos en C. El código no lo necesitas entender entero; fíjate en la línea marcada.</p><p><b>1. Usar memoria liberada</b> (<i>use after free</i>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">char *pedido = malloc(32);          // pide un bloque de 32 bytes al montículo</span>
+<span class="ln">strcpy(pedido, "pedido-59521");     // copia ahí el texto</span>
+<span class="ln">free(pedido);                       // devuelve el bloque</span>
+<span class="ln">printf("%s\n", pedido);             // ERROR: lee un bloque que ya no es tuyo</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>malloc</code> pide memoria, <code>free</code> la devuelve y <code>pedido</code> es un puntero que <b>sigue guardando la dirección</b> aunque el bloque ya no sea suyo. A veces el texto todavía está ahí y el programa parece funcionar; a veces otra parte del programa ya reusó ese bloque y se imprime basura; a veces el sistema operativo corta el programa. El error depende del momento.</p><p><b>2. Liberar dos veces</b> (<i>double free</i>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">free(pedido);</span>
+<span class="ln">free(pedido);                       // ERROR: devuelve otra vez el mismo bloque</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El administrador de memoria lleva una lista de bloques libres; devolver dos veces el mismo la corrompe, y un atacante que logre controlar lo que se guarda después puede aprovecharlo.</p><p><b>3. Desbordar un búfer</b> (<i>buffer overflow</i>): un <b>búfer</b> (<i>buffer</i>) es un arreglo de tamaño fijo.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">int tiempos[3] = {41, 87, 23};      // tres duraciones, en ms</span>
+<span class="ln">int i = 5;</span>
+<span class="ln">printf("%d\n", tiempos[i]);         // ERROR: lee más allá del final del arreglo</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>C no revisa que <code>i</code> esté entre 0 y 2: lee lo que haya en la casilla vecina. Si en vez de leer escribiera, pisaría datos ajenos. Es el error detrás de un buen número de ataques famosos.</p><p><b>4. El puntero nulo</b> (<i>null pointer</i>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">char *cliente = buscar_cliente(59530);   // devuelve NULL si no existe</span>
+<span class="ln">printf("%zu\n", strlen(cliente));        // ERROR: strlen de un puntero nulo</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>NULL</code> es el puntero que no apunta a nada, y quien lo inventó, Tony Hoare, lo llamó años después su «error de mil millones de dólares». En Python y JavaScript es <code>None</code> o <code>null</code>; en Go, <code>nil</code>. Usarlo como si apuntara a algo es el error. En C, el programa falla («fallo de segmentación», <i>segmentation fault</i>) o, peor, sigue con datos que no son.</p><p>Los cuatro errores tienen un nombre común en el estándar de C: <b>comportamiento indefinido</b> (<i>undefined behavior</i>). El compilador acepta el programa y no promete nada de lo que pase al correrlo. Por eso son tan difíciles: el programa puede pasar todas las pruebas y fallar un martes, con un cliente real.</p></div><figure class="fig fig-esquema" id="01-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Los cuatro errores clásicos de memoria dibujados como una tira de celdas de memoria. Uno: usar memoria liberada, el puntero sigue apuntando a un bloque que ya se devolvió. Dos: liberar dos veces, se devuelve el mismo bloque otra vez. Tres: desbordar un búfer, un índice sale del arreglo y toca la variable vecina. Cuatro: el puntero nulo, una dirección que no apunta a nada. En C ninguno se detecta al compilar; Rust los rechaza al compilar.">
+<defs><marker id="f01d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<rect x="10" y="10" width="208" height="250" rx="8" class="caja"/>
+<text x="114" y="34" class="t t-b" text-anchor="middle">1. Usar memoria liberada</text>
+<text x="114" y="54" class="t t-xs t-m" text-anchor="middle">Ir a una casa que ya</text>
+<text x="114" y="67" class="t t-xs t-m" text-anchor="middle">vendiste, con tu llave vieja</text>
+<rect x="24" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--warm);stroke-dasharray:3 3"/>
+<rect x="60" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--warm);stroke-dasharray:3 3"/>
+<rect x="96" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--warm);stroke-dasharray:3 3"/>
+<rect x="132" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<rect x="168" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="78" y="92" class="t t-xs k-warm" text-anchor="middle">bloque ya liberado</text>
+<text x="168" y="121" class="t t-xs t-m" text-anchor="middle">otro</text>
+<rect x="24" y="190" width="70" height="28" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="59.0" y="208.0" class="t t-s t-b t-mono" text-anchor="middle">ptr</text>
+<line x1="59" y1="190" x2="59" y2="140" class="ln s-warm" marker-end="url(#f01d1-a)"/>
+<text x="114" y="240" class="t t-xs t-m" text-anchor="middle">ptr sigue apuntando</text>
+<rect x="10" y="270" width="208" height="46" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="114" y="288" class="t t-s t-b k-warm" text-anchor="middle">En C: compila</text>
+<text x="114" y="304" class="t t-xs t-m" text-anchor="middle">y falla al correr (o no)</text>
+<rect x="10" y="324" width="208" height="56" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="114" y="342" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">En Rust: no compila</text>
+<text x="114" y="358" class="t t-xs t-mono" text-anchor="middle">E0382 «uso tras mover»</text>
+<text x="114" y="372" class="t t-xs t-m" text-anchor="middle"></text>
+<rect x="232" y="10" width="208" height="250" rx="8" class="caja"/>
+<text x="336" y="34" class="t t-b" text-anchor="middle">2. Liberar dos veces</text>
+<text x="336" y="54" class="t t-xs t-m" text-anchor="middle">Devolver dos veces las</text>
+<text x="336" y="67" class="t t-xs t-m" text-anchor="middle">llaves del mismo local</text>
+<rect x="246" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--warm);stroke-dasharray:3 3"/>
+<rect x="282" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--warm);stroke-dasharray:3 3"/>
+<rect x="318" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--warm);stroke-dasharray:3 3"/>
+<rect x="354" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<rect x="390" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="300" y="92" class="t t-xs t-m" text-anchor="middle">el mismo bloque</text>
+<rect x="240" y="168" width="88" height="36" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="284.0" y="183.0" class="t t-s t-b t-mono" text-anchor="middle">free(ptr)</text>
+<text x="284.0" y="198.0" class="t t-xs t-m" text-anchor="middle">1.ª vez: bien</text>
+<rect x="344" y="168" width="88" height="36" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="388.0" y="183.0" class="t t-s t-b t-mono" text-anchor="middle">free(ptr)</text>
+<text x="388.0" y="198.0" class="t t-xs t-m" text-anchor="middle">2.ª vez: mal</text>
+<line x1="284" y1="168" x2="272" y2="140" class="ln" marker-end="url(#f01d1-a)"/>
+<line x1="388" y1="168" x2="312" y2="140" class="ln s-warm" marker-end="url(#f01d1-a)"/>
+<text x="336" y="240" class="t t-xs t-m" text-anchor="middle">el administrador se confunde</text>
+<rect x="232" y="270" width="208" height="46" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="336" y="288" class="t t-s t-b k-warm" text-anchor="middle">En C: compila</text>
+<text x="336" y="304" class="t t-xs t-m" text-anchor="middle">y falla al correr (o no)</text>
+<rect x="232" y="324" width="208" height="56" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="336" y="342" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">En Rust: no compila</text>
+<text x="336" y="358" class="t t-xs t-mono" text-anchor="middle">E0382 «uso tras mover»</text>
+<text x="336" y="372" class="t t-xs t-m" text-anchor="middle"></text>
+<rect x="454" y="10" width="208" height="250" rx="8" class="caja"/>
+<text x="558" y="34" class="t t-b" text-anchor="middle">3. Desbordar un búfer</text>
+<text x="558" y="54" class="t t-xs t-m" text-anchor="middle">Escribir más allá de tu</text>
+<text x="558" y="67" class="t t-xs t-m" text-anchor="middle">casillero, en el del vecino</text>
+<rect x="468" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<rect x="504" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<rect x="540" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<rect x="576" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<rect x="612" y="100" width="34" height="34" rx="4" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="485" y="121" class="t t-xs t-mono" text-anchor="middle">41</text>
+<text x="521" y="121" class="t t-xs t-mono" text-anchor="middle">87</text>
+<text x="557" y="121" class="t t-xs t-mono" text-anchor="middle">23</text>
+<text x="612" y="121" class="t t-xs t-m" text-anchor="middle">otra</text>
+<text x="519" y="150" class="t t-xs t-m" text-anchor="middle">tiempos[3]</text>
+<rect x="494" y="170" width="130" height="26" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="559.0" y="187.0" class="t t-s t-b t-mono" text-anchor="middle">tiempos[5]</text>
+<line x1="604" y1="170" x2="629" y2="140" class="ln s-warm" marker-end="url(#f01d1-a)"/>
+<text x="558" y="240" class="t t-xs t-m" text-anchor="middle">lee o escribe fuera del arreglo</text>
+<rect x="454" y="270" width="208" height="46" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="558" y="288" class="t t-s t-b k-warm" text-anchor="middle">En C: compila</text>
+<text x="558" y="304" class="t t-xs t-m" text-anchor="middle">y falla al correr (o no)</text>
+<rect x="454" y="324" width="208" height="56" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="558" y="342" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">En Rust: no compila</text>
+<text x="558" y="358" class="t t-xs t-mono" text-anchor="middle">«this operation will panic»</text>
+<text x="558" y="372" class="t t-xs t-m" text-anchor="middle">(o panic limpio al correr)</text>
+<rect x="676" y="10" width="208" height="250" rx="8" class="caja"/>
+<text x="780" y="34" class="t t-b" text-anchor="middle">4. Puntero nulo</text>
+<text x="780" y="54" class="t t-xs t-m" text-anchor="middle">Una dirección en el sobre</text>
+<text x="780" y="67" class="t t-xs t-m" text-anchor="middle">que no existe</text>
+<rect x="690" y="100" width="80" height="34" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="730.0" y="114.0" class="t t-s t-b t-mono" text-anchor="middle">cliente</text>
+<text x="730.0" y="129.0" class="t t-xs t-m" text-anchor="middle">NULL (0)</text>
+<rect x="806" y="100" width="60" height="34" rx="4" class="caja" style="fill:none;stroke:var(--line);stroke-dasharray:3 3"/>
+<text x="836" y="121" class="t t-xs t-m" text-anchor="middle">nada</text>
+<line x1="770" y1="117" x2="804" y2="117" class="ln s-warm" marker-end="url(#f01d1-a)"/>
+<text x="780" y="175" class="t t-s t-mono" text-anchor="middle">strlen(cliente)</text>
+<text x="780" y="195" class="t t-xs t-m" text-anchor="middle">pregunta por algo</text>
+<text x="780" y="208" class="t t-xs t-m" text-anchor="middle">que no existe</text>
+<rect x="676" y="270" width="208" height="46" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="780" y="288" class="t t-s t-b k-warm" text-anchor="middle">En C: compila</text>
+<text x="780" y="304" class="t t-xs t-m" text-anchor="middle">y falla al correr (o no)</text>
+<rect x="676" y="324" width="208" height="56" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="780" y="342" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">En Rust: no compila</text>
+<text x="780" y="358" class="t t-xs t-mono" text-anchor="middle">E0599: Option no tiene ese método</text>
+<text x="780" y="372" class="t t-xs t-m" text-anchor="middle">(Option obliga a revisar)</text>
+</svg></div><figcaption><b>Los cuatro errores clásicos, como memoria.</b> Cada panel dibuja una tira de casillas. 1: el puntero sigue apuntando a un bloque ya devuelto. 2: se devuelve dos veces el mismo bloque. 3: un índice se sale del arreglo y toca la variable vecina. 4: el puntero es <code>NULL</code> y no apunta a nada. Abajo, el mismo error en C (compila y falla al correr, o no) y en Rust (el compilador lo rechaza).</figcaption></figure><div class="prose"><p>Rust propone una oferta distinta: que esos cuatro errores <b>no compilen</b>. No porque Rust sea más cuidadoso al correr, sino porque el compilador entiende quién es dueño de cada bloque de memoria y rechaza el programa que lo use mal. Lo mismo que arriba, en Rust:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main() {</span>
+<span class="ln">    let pedido = String::from("pedido-59521");</span>
+<span class="ln">    drop(pedido);                  // devuelve la memoria de `pedido`</span>
+<span class="ln">    println!("{pedido}");          // intentar usarla después</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El compilador responde antes de producir un programa:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0382]: borrow of moved value: `pedido`</span>
+<span class="ln"> --&gt; error.rs:4:16</span>
+<span class="ln">  |</span>
+<span class="ln">2 |     let pedido = String::from("pedido-59521");</span>
+<span class="ln">  |         ------ move occurs because `pedido` has type `String`, which does not implement the `Copy` trait</span>
+<span class="ln">3 |     drop(pedido);</span>
+<span class="ln">  |          ------ value moved here</span>
+<span class="ln">4 |     println!("{pedido}");</span>
+<span class="ln">  |                ^^^^^^ value borrowed here after move</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Léelo como una conversación: «en la línea 3 le entregaste <code>pedido</code> a <code>drop</code>; en la línea 4 lo quieres usar otra vez, pero ya no es tuyo». Es el error 1. El error 2 (llamar a <code>drop(pedido)</code> dos veces) da el mismo código, <code>E0382</code>, con el texto «use of moved value». Para los otros dos hay respuestas parecidas, que ves en el laboratorio: el arreglo con un índice fuera de rango no compila si Rust lo ve, y si el índice llega en ejecución, el programa se detiene con un mensaje claro (un <i>panic</i>) en vez de leer basura; y las referencias de Rust nunca son nulas: lo que puede faltar se escribe <code>Option</code>, un tipo que el compilador obliga a revisar. Cómo funciona todo eso se explica desde el capítulo 2.</p><p>El primer laboratorio pone lado a lado los dos mundos. El lado de C es una <b>simulación</b> (aquí no hay compilador de C y lo que ocurre depende de la máquina); los mensajes del lado de Rust son los reales, copiados de una corrida con Rust 1.100.1.</p></div><div class="lab" id="01-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Los cuatro errores en C y en Rust: mira el fallo en uno y el error del compilador en el otro</h3></div><p class="hint">Elige uno de los cuatro errores. Con «Paso» recorres el programa en C y ves el estado de la memoria; al final, «Correr otra vez» muestra que el mismo programa puede dar resultados distintos (simulado). A la derecha, lo que dice el compilador de Rust ante el mismo descuido, con los mensajes reales de Rust 1.100.1.</p><style>
+[id="01-lab-1"] .r1l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:6px}
+[id="01-lab-1"] .r1l1-fila{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+[id="01-lab-1"] .r1l1-btns button{font-size:.8rem;padding:5px 10px}
+[id="01-lab-1"] .r1l1-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:10px}
+[id="01-lab-1"] .r1l1-col{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+[id="01-lab-1"] pre.r1l1-cod{margin:0 0 8px;padding:0;background:none;border:0;font:500 .78rem/1.5 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+[id="01-lab-1"] .r1l1-lin{display:block;padding:1px 6px;border-radius:4px;border-left:3px solid transparent}
+[id="01-lab-1"] .r1l1-lin.r1l1-act{background:var(--accent-soft);border-left-color:var(--accent)}
+[id="01-lab-1"] .r1l1-lin.r1l1-mal{background:var(--warm-soft);border-left-color:var(--warm)}
+[id="01-lab-1"] svg.r1l1-mem{display:block;width:100%;max-width:640px;height:auto}
+[id="01-lab-1"] .r1l1-mem text{font:600 11px var(--f-mono);fill:var(--ink)}
+[id="01-lab-1"] .r1l1-mem .r1l1-m{font:600 10px var(--f-display);fill:var(--muted)}
+[id="01-lab-1"] .r1l1-mem rect{stroke-width:2}
+[id="01-lab-1"] .r1l1-libre{fill:var(--paper);stroke:var(--line);stroke-dasharray:3 3}
+[id="01-lab-1"] .r1l1-dueno{fill:var(--accent-soft);stroke:var(--accent)}
+[id="01-lab-1"] .r1l1-liberado{fill:var(--card);stroke:var(--warm);stroke-dasharray:4 3}
+[id="01-lab-1"] .r1l1-ajeno{fill:var(--paper);stroke:var(--muted)}
+[id="01-lab-1"] .r1l1-malo{fill:var(--warm-soft);stroke:var(--warm)}
+[id="01-lab-1"] .r1l1-ptr{stroke:var(--accent);stroke-width:2;fill:none}
+[id="01-lab-1"] .r1l1-ptrm{stroke:var(--warm);stroke-width:2;fill:none}
+[id="01-lab-1"] .r1l1-sal{margin:6px 0 0;padding:6px 8px;border-radius:6px;border:1px solid var(--line);background:var(--paper);font:500 .76rem/1.4 var(--f-mono);min-height:1.4em;white-space:pre-wrap;overflow-wrap:anywhere}
+[id="01-lab-1"] .r1l1-sal.r1l1-ok{border-color:var(--good)}
+[id="01-lab-1"] .r1l1-sal.r1l1-bad,[id="01-lab-1"] .r1l1-sal.r1l1-crash{border-color:var(--warm);color:var(--warm)}
+[id="01-lab-1"] pre.r1l1-err{margin:8px 0 0;padding:8px;border-radius:6px;background:var(--paper);border:1px solid var(--line);font:500 .72rem/1.45 var(--f-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}
+[id="01-lab-1"] .r1l1-sub{font:700 .78rem var(--f-display);margin:8px 0 2px;color:var(--ink)}
+[id="01-lab-1"] .r1l1-ctl{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+</style>
+<div>
+  <span class="r1l1-rot">1. Elige el error</span>
+  <div class="btns r1l1-btns" id="r1l1-btns" role="group" aria-label="Los cuatro errores clásicos"></div>
+</div>
+<div class="r1l1-cols">
+  <div class="r1l1-col">
+    <span class="r1l1-rot">En C (simulado)</span>
+    <pre class="r1l1-cod" id="r1l1-ccod" aria-label="Programa en C"></pre>
+    <svg class="r1l1-mem" id="r1l1-mem" viewBox="0 0 400 150" role="img" aria-label="Tira de seis casillas de memoria con el puntero del programa"></svg>
+    <div class="r1l1-sal" id="r1l1-csal" aria-live="polite"></div>
+    <div class="r1l1-ctl">
+      <button type="button" id="r1l1-paso">Paso</button>
+      <button type="button" id="r1l1-otra">Correr otra vez</button>
+      <button type="button" id="r1l1-reinicio">Reiniciar</button>
+    </div>
+  </div>
+  <div class="r1l1-col">
+    <span class="r1l1-rot">En Rust (mensajes reales de Rust 1.100.1)</span>
+    <pre class="r1l1-cod" id="r1l1-rcod" aria-label="Programa en Rust"></pre>
+    <div class="r1l1-ctl"><button type="button" id="r1l1-comp">Compilar</button></div>
+    <div id="r1l1-rres"></div>
+  </div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r1l1-out"></span></div></div><figure class="fig fig-flujo" id="01-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 300" style="min-width:760px" role="img" aria-label="Cuándo se descubre un error de memoria. Cuatro etapas de izquierda a derecha: escribir, compilar, probar y producción. En C y C++ el compilador acepta el programa y el error aparece en pruebas con suerte o en producción, cuando ya hay usuarios. En Rust el compilador lo rechaza en la etapa de compilar, antes de que el programa exista. Mover los errores de memoria del momento de ejecución al momento de compilación.">
+<defs><marker id="f01d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<rect x="60" y="20" width="140" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="130.0" y="42.0" class="t t-s t-b" text-anchor="middle">Escribir</text>
+<rect x="260" y="20" width="140" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="330.0" y="42.0" class="t t-s t-b" text-anchor="middle">Compilar</text>
+<rect x="460" y="20" width="140" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="530.0" y="42.0" class="t t-s t-b" text-anchor="middle">Probar</text>
+<rect x="660" y="20" width="140" height="36" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="730.0" y="42.0" class="t t-s t-b" text-anchor="middle">Producción</text>
+<line x1="60" y1="85" x2="840" y2="85" class="ln" style="stroke-width:3"/>
+<circle cx="130" cy="85" r="5" class="c-apl"/>
+<circle cx="330" cy="85" r="5" class="c-apl"/>
+<circle cx="530" cy="85" r="5" class="c-apl"/>
+<circle cx="730" cy="85" r="5" class="c-apl"/>
+<text x="40" y="138" class="t t-b" text-anchor="end">C / C++</text>
+<text x="40" y="232" class="t t-b" text-anchor="end">Rust</text>
+<line x1="130" y1="148" x2="730" y2="148" class="ln s-warm" style="stroke-width:2;stroke-dasharray:4 4"/>
+<rect x="280" y="118" width="100" height="30" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="330.0" y="130.0" class="t t-s t-b" text-anchor="middle">compila sin</text>
+<text x="330.0" y="145.0" class="t t-xs t-m" text-anchor="middle">queja</text>
+<rect x="480" y="118" width="100" height="30" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="530.0" y="130.0" class="t t-s t-b" text-anchor="middle">a veces falla</text>
+<text x="530.0" y="145.0" class="t t-xs t-m" text-anchor="middle">(si hay suerte)</text>
+<rect x="670" y="106" width="120" height="54" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="730.0" y="130.0" class="t t-s t-b" text-anchor="middle">falla con clientes</text>
+<text x="730.0" y="145.0" class="t t-xs t-m" text-anchor="middle">o es explotado</text>
+<text x="730" y="176" class="t t-xs k-warm" text-anchor="middle">el costo de arreglarlo es el más alto</text>
+<line x1="130" y1="238" x2="330" y2="238" class="ln s-apl" style="stroke-width:2"/>
+<rect x="255" y="208" width="150" height="60" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="330.0" y="235.0" class="t t-s t-b" text-anchor="middle">el compilador</text>
+<text x="330.0" y="250.0" class="t t-xs t-m" text-anchor="middle">lo rechaza aquí</text>
+<rect x="480" y="214" width="100" height="48" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="530.0" y="235.0" class="t t-s t-b" text-anchor="middle">no hay nada</text>
+<text x="530.0" y="250.0" class="t t-xs t-m" text-anchor="middle">que probar</text>
+<rect x="670" y="214" width="120" height="48" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="730.0" y="235.0" class="t t-s t-b" text-anchor="middle">no llega</text>
+<text x="730.0" y="250.0" class="t t-xs t-m" text-anchor="middle">a producción</text>
+<text x="450" y="292" class="t t-s t-b" text-anchor="middle">Mover los errores del momento de ejecución al momento de compilación</text>
+</svg></div><figcaption><b>Cuándo se descubre el error.</b> En C y C++ el compilador acepta el programa; el error aparece en las pruebas (con suerte) o en producción, cuando ya hay clientes. En Rust el compilador lo rechaza en la etapa de compilar. El patrón de este capítulo es eso: mover los errores de memoria del momento de ejecución al momento de compilación.</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Rompe a propósito cuatro programas en el Rust Playground</h3></div><p>El <a href="https://play.rust-lang.org/" target="_blank" rel="noopener">Rust Playground</a> es una página pública y gratuita, sin registro, que compila y corre fragmentos de Rust en los servidores del proyecto. Vas a pegar cuatro programas con los errores de arriba y leer lo que responde el compilador. No hace falta instalar nada.</p><ol class="steps"><li><span>Abre <a href="https://play.rust-lang.org/" target="_blank" rel="noopener">play.rust-lang.org</a>, borra el programa de ejemplo, pega este y pulsa «Run»:</span></li></ol><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main() {</span>
+<span class="ln">    let pedido = String::from("pedido-59521");</span>
+<span class="ln">    drop(pedido);</span>
+<span class="ln">    drop(pedido);</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps" start="2" style="counter-reset:st 1"><li><span>Cambia la segunda <code>drop(pedido);</code> por <code>println!("{pedido}");</code> y vuelve a correr. Compara el mensaje con el anterior.</span></li><li><span>Reemplaza todo por este programa (el índice llega «de afuera», así que el compilador no lo puede saber de antemano), córrelo y mira la salida:</span></li></ol><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn main() {</span>
+<span class="ln">    let tiempos = [41, 87, 23];</span>
+<span class="ln">    let i = std::env::args().count() + 4;</span>
+<span class="ln">    println!("{}", tiempos[i]);</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps" start="4" style="counter-reset:st 3"><li><span>Cambia <code>let i = std::env::args().count() + 4;</code> por <code>let i = 5;</code> y corre otra vez.</span></li><li><span>Reemplaza todo por este y corre:</span></li></ol><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn buscar(id: u32) -&gt; Option&lt;String&gt; {</span>
+<span class="ln">    if id == 59521 { Some(String::from("Renata")) } else { None }</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">fn main() {</span>
+<span class="ln">    let cliente = buscar(59530);</span>
+<span class="ln">    println!("{}", cliente.to_uppercase());</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><b>Qué observar:</b> los pasos 1 y 2 dan <code>error[E0382]</code>: «use of moved value» y «borrow of moved value», con una flecha a la línea donde <code>pedido</code> dejó de ser tuyo. El paso 3 sí compila y, al correr, se detiene con <code>index out of bounds: the len is 3 but the index is 5</code>: un fallo limpio y con la línea, no lectura de basura. En el paso 4, con el 5 escrito a mano, ya ni compila: <code>this operation will panic at runtime</code>. El paso 5 da <code>error[E0599]: no method named to_uppercase found for enum Option</code>: para usar el nombre del cliente, primero hay que decidir qué hacer si no existe.</p></div></section>
+<section><h2>Por qué importan: las fallas de seguridad que vienen de la memoria</h2><div class="prose"><p>Un error de memoria no es solo un cierre inesperado. Si un programa lee o escribe donde no debe, alguien que controle lo que entra al programa (un archivo, un paquete de red, una página web) a veces puede aprovecharlo para leer datos que no debería, o para hacer que el programa ejecute código suyo. Una <b>vulnerabilidad</b> (<i>vulnerability</i>) es un defecto de ese tipo; un <b>CVE</b> (<i>Common Vulnerabilities and Exposures</i>, vulnerabilidades y exposiciones comunes) es el número público con que se registra cada una. Cómo se explota un error de memoria está en <a href="https://aaramirez.github.io/seguridad-informatica/03-errores-de-memoria.html" target="_blank" rel="noopener">Seguridad informática, cap. 3</a> y <a href="https://aaramirez.github.io/seguridad-informatica/04-explotacion.html" target="_blank" rel="noopener">cap. 4</a>; aquí solo importa cuántos son.</p><p>Tres equipos grandes, con programas enormes en C y C++, midieron lo mismo y llegaron a números parecidos:</p><ul><li><b>Microsoft</b> (que cuenta <b>CVE</b> asignados) dijo en su blog de seguridad (<b>MSRC</b>, <i>Microsoft Security Response Center</i>, el centro de respuesta de seguridad de Microsoft; julio de 2019) que cerca del 70 % de las vulnerabilidades a las que asigna un CVE cada año son problemas de seguridad de memoria.</li><li><b>Chromium</b> (que cuenta errores graves de seguridad), el proyecto detrás de Chrome, afirma en su página de seguridad que alrededor del 70 % de sus errores graves de seguridad son problemas de seguridad de memoria.</li><li><b>Android</b> contó otra cosa: qué parte de sus vulnerabilidades eran de memoria. Según Google, en 2019 eran el 76 %; en 2022, el 35 %; y en noviembre de 2025 informó que habían bajado, por primera vez, por debajo del 20 % del total. Lo que cambió en esos años fue que el código nuevo empezó a escribirse en lenguajes seguros en memoria, entre ellos Rust.</li></ul></div><figure class="fig fig-comparacion" id="01-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 360" style="min-width:760px" role="img" aria-label="Qué parte de las fallas de seguridad viene de la memoria. Barras horizontales: Microsoft, cerca del 70 por ciento de las vulnerabilidades con CVE (2019); Chromium, cerca del 70 por ciento de los errores graves de seguridad; Android, 76 por ciento en 2019, 35 por ciento en 2022 y menos del 20 por ciento en 2025, el año en que Rust ya escribía código nuevo. Las medidas no son idénticas entre proyectos.">
+<defs><marker id="f01d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="218" y="60" class="t t-s" text-anchor="end">Microsoft (CVE, 2019)</text>
+<rect x="230" y="40" width="560" height="30" rx="4" class="caja" style="fill:none;stroke:var(--line);stroke-dasharray:2 4"/>
+<rect x="230" y="40" width="392.0" height="30" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="632.0" y="60" class="t t-s t-b" text-anchor="start">cerca del 70 %</text>
+<text x="218" y="112" class="t t-s" text-anchor="end">Chromium (errores graves)</text>
+<rect x="230" y="92" width="560" height="30" rx="4" class="caja" style="fill:none;stroke:var(--line);stroke-dasharray:2 4"/>
+<rect x="230" y="92" width="392.0" height="30" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="632.0" y="112" class="t t-s t-b" text-anchor="start">cerca del 70 %</text>
+<text x="218" y="178" class="t t-s" text-anchor="end">Android, 2019</text>
+<rect x="230" y="158" width="560" height="30" rx="4" class="caja" style="fill:none;stroke:var(--line);stroke-dasharray:2 4"/>
+<rect x="230" y="158" width="425.6" height="30" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="665.6" y="178" class="t t-s t-b" text-anchor="start">76 %</text>
+<text x="218" y="230" class="t t-s" text-anchor="end">Android, 2022</text>
+<rect x="230" y="210" width="560" height="30" rx="4" class="caja" style="fill:none;stroke:var(--line);stroke-dasharray:2 4"/>
+<rect x="230" y="210" width="196.0" height="30" rx="4" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="436.0" y="230" class="t t-s t-b" text-anchor="start">35 %</text>
+<text x="218" y="282" class="t t-s" text-anchor="end">Android, 2025</text>
+<rect x="230" y="262" width="560" height="30" rx="4" class="caja" style="fill:none;stroke:var(--line);stroke-dasharray:2 4"/>
+<rect x="230" y="262" width="112.0" height="30" rx="4" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="352.0" y="282" class="t t-s t-b" text-anchor="start">menos del 20 %</text>
+<line x1="622.0" y1="28" x2="622.0" y2="340" class="ln ln-d"/>
+<text x="622.0" y="20" class="t t-xs t-m" text-anchor="middle">70 %</text>
+<text x="450" y="352" class="t t-xs t-m" text-anchor="middle">Cada proyecto mide algo parecido pero no idéntico; mira la forma, no la comparación exacta.</text>
+</svg></div><figcaption><b>Qué parte de las fallas viene de la memoria.</b> Cada barra es el porcentaje que informó cada proyecto: cerca del 70 % en Microsoft (2019) y en Chromium, y en Android 76 % (2019), 35 % (2022) y menos del 20 % (2025). Las medidas no son idénticas (unas cuentan CVE, otras errores graves), así que sirven para ver la forma, no para comparar proyectos entre sí.</figcaption></figure><div class="prose"><p>La idea de fondo es simple: si el 70 % de los problemas graves viene de una causa, eliminar esa causa pesa más que cualquier otra mejora. Los cuatro errores de la sección anterior son esa causa. Un programador cuidadoso no los comete a propósito; los comete en un programa de millones de líneas, un viernes, con prisa y con código de otras personas.</p><p>Un detalle sobre el número: Microsoft mide CVE y Chromium mide errores graves, así que no son la misma vara. Es el porcentaje de los problemas <b>graves</b>, no de todos los errores. Un programa en Rust sigue pudiendo tener errores de lógica (cobrar de menos, mostrar el pedido equivocado) o de diseño. Lo que desaparece es una familia entera de errores, la más peligrosa.</p></div></section>
+<section><h2>Graydon Hoare, Mozilla (2010) y el motor de Firefox</h2><div class="prose"><p>Según el reportaje que publicó MIT Technology Review en 2023, <b>Graydon Hoare</b> era un programador de Mozilla de 29 años que vivía en Vancouver cuando, en 2006, el ascensor de su edificio se descompuso otra vez. Le molestó que gente que programa computadoras no pudiera hacer un ascensor que no se cayera. Muchos de esos fallos vienen de errores de memoria, y empezó a diseñar en su tiempo libre un lenguaje que los evitara: Rust.</p><p>El proyecto fue personal durante tres años. En 2009, <b>Mozilla</b> decidió patrocinarlo: seguía siendo abierto, pero la empresa pagó a ingenieros para trabajar en él. Y en 2010, en una conferencia de Mozilla en Columbia Británica, se presentó en público. La razón es práctica: Firefox es un programa enorme en C++, un navegador abre páginas que no controla (cualquiera puede publicar una) y todo error de memoria es una puerta de entrada. Mozilla quería un lenguaje con el que escribir un navegador más seguro y que aprovechara varios núcleos.</p><p>De ahí salió <b>Servo</b>, un motor de navegador experimental escrito en Rust. Su pieza más conocida llegó a Firefox: <b>Stylo</b>, el motor que calcula los estilos <b>CSS</b> (<i>Cascading Style Sheets</i>, las hojas de estilo que dan forma a una página) de una página, se presentó en 2017 como parte de Firefox Quantum (Firefox 57), y su código vino de Servo. Fue una de las piezas de Rust más grandes que llegaron a Firefox; antes, desde Firefox 48 (2016), ya corría en Rust un analizador de archivos MP4 (un formato de video).</p></div><figure class="fig fig-esquema" id="01-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Línea de tiempo de Rust a escala, de 2006 a 2027. Arriba, el lenguaje: Graydon Hoare lo empieza en 2006, Mozilla lo patrocina en 2009, se anuncia en 2010, la versión 1.0 sale el 15 de mayo de 2015, la edición 2018 con Rust 1.31, la edición 2021 con 1.56, la edición 2024 con 1.85 en febrero de 2025 y Rust 1.100 en noviembre de 2026. Abajo, adopción: Stylo en Firefox 57 en 2017, Firecracker de AWS en 2018, la Rust Foundation en 2021, Rust en Linux 6.1 en diciembre de 2022 y Android con menos del 20 por ciento de fallas de memoria en 2025.">
+<defs><marker id="f01d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<line x1="60" y1="190" x2="840" y2="190" class="ln" style="stroke-width:3"/>
+<line x1="60.0" y1="186" x2="60.0" y2="194" class="ln"/>
+<line x1="97.14285714285714" y1="186" x2="97.14285714285714" y2="194" class="ln"/>
+<line x1="134.28571428571428" y1="186" x2="134.28571428571428" y2="194" class="ln"/>
+<line x1="171.42857142857144" y1="186" x2="171.42857142857144" y2="194" class="ln"/>
+<line x1="208.57142857142858" y1="183" x2="208.57142857142858" y2="197" class="ln"/>
+<line x1="245.71428571428572" y1="186" x2="245.71428571428572" y2="194" class="ln"/>
+<line x1="282.8571428571429" y1="186" x2="282.8571428571429" y2="194" class="ln"/>
+<line x1="320.0" y1="186" x2="320.0" y2="194" class="ln"/>
+<line x1="357.14285714285717" y1="186" x2="357.14285714285717" y2="194" class="ln"/>
+<line x1="394.28571428571433" y1="183" x2="394.28571428571433" y2="197" class="ln"/>
+<line x1="431.42857142857144" y1="186" x2="431.42857142857144" y2="194" class="ln"/>
+<line x1="468.5714285714286" y1="186" x2="468.5714285714286" y2="194" class="ln"/>
+<line x1="505.7142857142858" y1="186" x2="505.7142857142858" y2="194" class="ln"/>
+<line x1="542.8571428571429" y1="186" x2="542.8571428571429" y2="194" class="ln"/>
+<line x1="580.0" y1="183" x2="580.0" y2="197" class="ln"/>
+<line x1="617.1428571428572" y1="186" x2="617.1428571428572" y2="194" class="ln"/>
+<line x1="654.2857142857143" y1="186" x2="654.2857142857143" y2="194" class="ln"/>
+<line x1="691.4285714285714" y1="186" x2="691.4285714285714" y2="194" class="ln"/>
+<line x1="728.5714285714287" y1="186" x2="728.5714285714287" y2="194" class="ln"/>
+<line x1="765.7142857142858" y1="183" x2="765.7142857142858" y2="197" class="ln"/>
+<line x1="802.8571428571429" y1="186" x2="802.8571428571429" y2="194" class="ln"/>
+<line x1="840.0000000000001" y1="186" x2="840.0000000000001" y2="194" class="ln"/>
+<text x="60.0" y="214" class="t t-xs t-m" text-anchor="middle">2006</text>
+<text x="208.57142857142858" y="214" class="t t-xs t-m" text-anchor="middle">2010</text>
+<text x="394.28571428571433" y="214" class="t t-xs t-m" text-anchor="middle">2015</text>
+<text x="580.0" y="214" class="t t-xs t-m" text-anchor="middle">2020</text>
+<text x="765.7142857142858" y="214" class="t t-xs t-m" text-anchor="middle">2025</text>
+<line x1="78.57142857142857" y1="190" x2="78.57142857142857" y2="158" class="ln ln-d"/>
+<circle cx="78.57142857142857" cy="190" r="5" class="c-apl"/>
+<rect x="20.57142857142857" y="118" width="116" height="40" rx="8" class="caja"/>
+<text x="78.57142857142857" y="135.0" class="t t-s t-b" text-anchor="middle">2006</text>
+<text x="78.57142857142857" y="150.0" class="t t-xs t-m" text-anchor="middle">Graydon Hoare</text>
+<line x1="190.0" y1="190" x2="190.0" y2="100" class="ln ln-d"/>
+<circle cx="190.0" cy="190" r="5" class="c-apl"/>
+<rect x="132.0" y="60" width="116" height="40" rx="8" class="caja"/>
+<text x="190.0" y="77.0" class="t t-s t-b" text-anchor="middle">2009</text>
+<text x="190.0" y="92.0" class="t t-xs t-m" text-anchor="middle">Mozilla patrocina</text>
+<line x1="227.14285714285717" y1="190" x2="227.14285714285717" y2="158" class="ln ln-d"/>
+<circle cx="227.14285714285717" cy="190" r="5" class="c-apl"/>
+<rect x="169.14285714285717" y="118" width="116" height="40" rx="8" class="caja"/>
+<text x="227.14285714285717" y="135.0" class="t t-s t-b" text-anchor="middle">2010</text>
+<text x="227.14285714285717" y="150.0" class="t t-xs t-m" text-anchor="middle">se anuncia</text>
+<line x1="408.02857142856743" y1="190" x2="408.02857142856743" y2="100" class="ln ln-d"/>
+<circle cx="408.02857142856743" cy="190" r="5" class="c-apl"/>
+<rect x="350.02857142856743" y="60" width="116" height="40" rx="8" class="caja"/>
+<text x="408.02857142856743" y="77.0" class="t t-s t-b" text-anchor="middle">1.0</text>
+<text x="408.02857142856743" y="92.0" class="t t-xs t-m" text-anchor="middle">15-5-2015</text>
+<line x1="540.2571428571453" y1="190" x2="540.2571428571453" y2="158" class="ln ln-d"/>
+<circle cx="540.2571428571453" cy="190" r="5" class="c-apl"/>
+<rect x="482.25714285714525" y="118" width="116" height="40" rx="8" class="caja"/>
+<text x="540.2571428571453" y="135.0" class="t t-s t-b" text-anchor="middle">1.31</text>
+<text x="540.2571428571453" y="150.0" class="t t-xs t-m" text-anchor="middle">edición 2018</text>
+<line x1="646.8571428571412" y1="190" x2="646.8571428571412" y2="100" class="ln ln-d"/>
+<circle cx="646.8571428571412" cy="190" r="5" class="c-apl"/>
+<rect x="588.8571428571412" y="60" width="116" height="40" rx="8" class="caja"/>
+<text x="646.8571428571412" y="77.0" class="t t-s t-b" text-anchor="middle">1.56</text>
+<text x="646.8571428571412" y="92.0" class="t t-xs t-m" text-anchor="middle">edición 2021</text>
+<line x1="770.9142857142895" y1="190" x2="770.9142857142895" y2="158" class="ln ln-d"/>
+<circle cx="770.9142857142895" cy="190" r="5" class="c-apl"/>
+<rect x="712.9142857142895" y="118" width="116" height="40" rx="8" class="caja"/>
+<text x="770.9142857142895" y="135.0" class="t t-s t-b" text-anchor="middle">1.85</text>
+<text x="770.9142857142895" y="150.0" class="t t-xs t-m" text-anchor="middle">edición 2024</text>
+<line x1="835.1714285714246" y1="190" x2="835.1714285714246" y2="100" class="ln ln-d"/>
+<circle cx="835.1714285714246" cy="190" r="5" class="c-apl"/>
+<rect x="776" y="60" width="116" height="40" rx="8" class="caja"/>
+<text x="834.0" y="77.0" class="t t-s t-b" text-anchor="middle">1.100</text>
+<text x="834.0" y="92.0" class="t t-xs t-m" text-anchor="middle">nov. 2026</text>
+<text x="60" y="30" class="t t-xs t-m" text-anchor="start">El lenguaje</text>
+<line x1="500.88571428571026" y1="194" x2="500.88571428571026" y2="250" class="ln ln-d"/>
+<circle cx="500.88571428571026" cy="190" r="4" class="c-tra"/>
+<rect x="372.88571428571026" y="250" width="116" height="40" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="430.88571428571026" y="267.0" class="t t-s t-b" text-anchor="middle">Stylo</text>
+<text x="430.88571428571026" y="282.0" class="t t-xs t-m" text-anchor="middle">Firefox 57</text>
+<line x1="539.1428571428605" y1="194" x2="539.1428571428605" y2="312" class="ln ln-d"/>
+<circle cx="539.1428571428605" cy="190" r="4" class="c-tra"/>
+<rect x="481.1428571428605" y="312" width="116" height="40" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="539.1428571428605" y="329.0" class="t t-s t-b" text-anchor="middle">Firecracker</text>
+<text x="539.1428571428605" y="344.0" class="t t-xs t-m" text-anchor="middle">AWS</text>
+<line x1="620.8571428571395" y1="194" x2="620.8571428571395" y2="250" class="ln ln-d"/>
+<circle cx="620.8571428571395" cy="190" r="4" class="c-tra"/>
+<rect x="562.8571428571395" y="250" width="116" height="40" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="620.8571428571395" y="267.0" class="t t-s t-b" text-anchor="middle">Rust Foundation</text>
+<text x="620.8571428571395" y="282.0" class="t t-xs t-m" text-anchor="middle">2021</text>
+<line x1="689.5714285714303" y1="194" x2="689.5714285714303" y2="312" class="ln ln-d"/>
+<circle cx="689.5714285714303" cy="190" r="4" class="c-tra"/>
+<rect x="631.5714285714303" y="312" width="116" height="40" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="689.5714285714303" y="329.0" class="t t-s t-b" text-anchor="middle">Linux 6.1</text>
+<text x="689.5714285714303" y="344.0" class="t t-xs t-m" text-anchor="middle">dic. 2022</text>
+<line x1="798.0285714285675" y1="194" x2="798.0285714285675" y2="250" class="ln ln-d"/>
+<circle cx="798.0285714285675" cy="190" r="4" class="c-tra"/>
+<rect x="740.0285714285675" y="250" width="116" height="40" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="798.0285714285675" y="267.0" class="t t-s t-b" text-anchor="middle">Android</text>
+<text x="798.0285714285675" y="282.0" class="t t-xs t-m" text-anchor="middle">&lt; 20 % memoria</text>
+<text x="60" y="244" class="t t-xs t-m" text-anchor="start">Adopción</text>
+<text x="450" y="390" class="t t-xs t-m" text-anchor="middle">A escala: Rust 1.0 llegó nueve años después del primer borrador; desde entonces, una versión cada seis semanas.</text>
+</svg></div><figcaption><b>Línea de tiempo de Rust, a escala.</b> Arriba, el lenguaje: Graydon Hoare lo empieza en 2006, Mozilla lo patrocina en 2009, se presenta en 2010, Rust 1.0 sale el 15 de mayo de 2015, y las ediciones 2018, 2021 y 2024 llegan con las versiones 1.31, 1.56 y 1.85. Hoy, en diciembre de 2026, la versión estable es la 1.100. Abajo, adopción: Stylo en Firefox, Firecracker de Amazon, la Rust Foundation, Linux 6.1 y Android.</figcaption></figure></section>
+<section><h2>La versión 1.0 (2015) y la promesa de estabilidad</h2><div class="prose"><p>Entre 2010 y 2015 Rust cambió mucho: lo que compilaba un mes dejaba de compilar el siguiente, porque el lenguaje se estaba inventando. El <b>15 de mayo de 2015</b> salió <b>Rust 1.0</b>. Según el anuncio oficial, esa versión marcó el fin de esa inestabilidad y «el comienzo oficial de nuestro compromiso con la estabilidad»: los cambios que rompen programas quedaron prácticamente fuera de juego (con excepciones, como correcciones de errores del compilador). Es la misma idea que el curso de Go cuenta para su versión 1.0, y es la que permite que una empresa apueste por un lenguaje.</p><p>Pero estable no quiere decir quieto. Rust cambia con un horario fijo, el de los <b>trenes</b> (<i>release trains</i>). Cada seis semanas sale una versión <b>estable</b> (<i>stable</i>); la que saldrá en la siguiente pasa esas seis semanas en <b>beta</b> (<i>beta</i>, en prueba) y la siguiente a esa se arma cada noche en <b>nightly</b> (<i>nightly</i>, la rama experimental). Lo que no está listo a tiempo no retrasa el tren: espera al siguiente.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es como un tren de cercanías con horario fijo. No importa cuántos pasajeros haya: sale a su hora. Si tu equipaje (tu novedad) no llegó a tiempo, no se detiene el tren: viajas en el siguiente, seis semanas después. Así, el lenguaje avanza a ritmo constante sin esperar a nadie y sin sorpresas.</p></div><div class="prose"><p>La cuenta es exacta y la puedes hacer tú. Rust 1.85 salió el 20 de febrero de 2025; cada versión nueva sale 42 días después de la anterior, así que la 1.100 salió quince trenes después, el <b>12 de noviembre de 2026</b>, y la 1.100.1, una corrección, el 27 de noviembre. Esa es la versión con la que se escribió este curso. En el segundo laboratorio puedes mover una fecha y ver qué versión estaba estable ese día.</p></div><figure class="fig fig-esquema" id="01-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:760px" role="img" aria-label="Los trenes de versiones de Rust. Un cuadro de tres filas: nightly, beta y estable. Cada seis semanas el tren avanza: la versión que era nightly pasa a beta y, seis semanas después, a estable. Con Rust 1.100 estable el 12 de noviembre de 2026, 1.101 es beta y 1.102 es nightly; la 1.101 será estable el 24 de diciembre de 2026. A la derecha, las ediciones 2015, 2018, 2021 y 2024, que cada proyecto elige con edition en Cargo.toml.">
+<defs><marker id="f01d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="215" y="34" class="t t-xs t-m" text-anchor="middle">12-11-2026</text>
+<text x="335" y="34" class="t t-xs t-m" text-anchor="middle">24-12-2026</text>
+<text x="455" y="34" class="t t-xs t-m" text-anchor="middle">4-2-2027</text>
+<text x="575" y="34" class="t t-xs t-m" text-anchor="middle">18-3-2027</text>
+<text x="20" y="86" class="t t-b" text-anchor="start">nightly</text>
+<rect x="165" y="56" width="100" height="50" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="215.0" y="85.0" class="t t-s t-b t-mono" text-anchor="middle">1.102</text>
+<rect x="285" y="56" width="100" height="50" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="335.0" y="85.0" class="t t-s t-b t-mono" text-anchor="middle">1.103</text>
+<rect x="405" y="56" width="100" height="50" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="455.0" y="85.0" class="t t-s t-b t-mono" text-anchor="middle">1.104</text>
+<rect x="525" y="56" width="100" height="50" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="575.0" y="85.0" class="t t-s t-b t-mono" text-anchor="middle">1.105</text>
+<text x="20" y="166" class="t t-b" text-anchor="start">beta</text>
+<rect x="165" y="136" width="100" height="50" rx="8" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="215.0" y="165.0" class="t t-s t-b t-mono" text-anchor="middle">1.101</text>
+<rect x="285" y="136" width="100" height="50" rx="8" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="335.0" y="165.0" class="t t-s t-b t-mono" text-anchor="middle">1.102</text>
+<rect x="405" y="136" width="100" height="50" rx="8" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="455.0" y="165.0" class="t t-s t-b t-mono" text-anchor="middle">1.103</text>
+<rect x="525" y="136" width="100" height="50" rx="8" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="575.0" y="165.0" class="t t-s t-b t-mono" text-anchor="middle">1.104</text>
+<text x="20" y="246" class="t t-b" text-anchor="start">estable</text>
+<rect x="165" y="216" width="100" height="50" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="215.0" y="245.0" class="t t-s t-b t-mono" text-anchor="middle">1.100</text>
+<rect x="285" y="216" width="100" height="50" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="335.0" y="245.0" class="t t-s t-b t-mono" text-anchor="middle">1.101</text>
+<rect x="405" y="216" width="100" height="50" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="455.0" y="245.0" class="t t-s t-b t-mono" text-anchor="middle">1.102</text>
+<rect x="525" y="216" width="100" height="50" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="575.0" y="245.0" class="t t-s t-b t-mono" text-anchor="middle">1.103</text>
+<line x1="235" y1="112" x2="325" y2="136" class="ln ln-d" marker-end="url(#f01d5-a)"/>
+<line x1="355" y1="112" x2="445" y2="136" class="ln ln-d" marker-end="url(#f01d5-a)"/>
+<line x1="475" y1="112" x2="565" y2="136" class="ln ln-d" marker-end="url(#f01d5-a)"/>
+<line x1="235" y1="192" x2="325" y2="216" class="ln ln-d" marker-end="url(#f01d5-a)"/>
+<line x1="355" y1="192" x2="445" y2="216" class="ln ln-d" marker-end="url(#f01d5-a)"/>
+<line x1="475" y1="192" x2="565" y2="216" class="ln ln-d" marker-end="url(#f01d5-a)"/>
+<text x="335" y="306" class="t t-s" text-anchor="middle">Cada versión pasa seis semanas en beta y seis en nightly antes de llegar a estable.</text>
+<text x="335" y="324" class="t t-xs t-m" text-anchor="middle">1.102 (nightly hoy) será estable el 4-2-2027.</text>
+<rect x="660" y="40" width="230" height="250" rx="8" class="caja"/>
+<text x="775" y="64" class="t t-b" text-anchor="middle">Ediciones</text>
+<rect x="676" y="78" width="90" height="38" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="721.0" y="101.0" class="t t-s t-b t-mono" text-anchor="middle">2015</text>
+<text x="780" y="101" class="t t-xs t-m" text-anchor="start">con Rust 1.0</text>
+<rect x="676" y="126" width="90" height="38" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="721.0" y="149.0" class="t t-s t-b t-mono" text-anchor="middle">2018</text>
+<text x="780" y="149" class="t t-xs t-m" text-anchor="start">con Rust 1.31</text>
+<rect x="676" y="174" width="90" height="38" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="721.0" y="197.0" class="t t-s t-b t-mono" text-anchor="middle">2021</text>
+<text x="780" y="197" class="t t-xs t-m" text-anchor="start">con Rust 1.56</text>
+<rect x="676" y="222" width="90" height="38" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="721.0" y="245.0" class="t t-s t-b t-mono" text-anchor="middle">2024</text>
+<text x="780" y="245" class="t t-xs t-m" text-anchor="start">con Rust 1.85</text>
+<text x="775" y="282" class="t t-xs t-mono" text-anchor="middle">edition = "2024" en Cargo.toml</text>
+<text x="450" y="362" class="t t-xs t-m" text-anchor="middle">Los trenes traen novedades sin romper nada; las ediciones se eligen por proyecto y se mezclan entre sí.</text>
+</svg></div><figcaption><b>Los trenes de versiones.</b> Tres filas: nightly, beta y estable. Cada seis semanas todo avanza: la 1.102, que hoy es nightly, será beta el 24 de diciembre de 2026 y estable el 4 de febrero de 2027. A la derecha, las <b>ediciones</b> (<i>editions</i>): 2015, 2018, 2021 y 2024, que cada proyecto elige con <code>edition = "2024"</code> en su <code>Cargo.toml</code>.</figcaption></figure><div class="prose"><p>Cada tres años, más o menos, el equipo agrupa los cambios que no caben sin romper algo en una <b>edición</b> (<i>edition</i>): la de 2018 llegó con Rust 1.31 (diciembre de 2018) y trajo, entre otras cosas, los <i>préstamos no léxicos</i> (<i>non-lexical lifetimes</i>) que hacen el <b>verificador de préstamos</b> (<i>borrow checker</i>, la parte del compilador que revisa quién presta qué) más amable (se verán en el capítulo 5); la de 2021 llegó con la 1.56 (octubre de 2021) y la de 2024, con la <b>1.85</b> (febrero de 2025). La promesa es que una edición nueva no parte el ecosistema: cada proyecto elige la suya, y un proyecto de 2015 se enlaza sin problema con uno de 2024. El proyecto del curso, <code>analizador-rs</code>, usa la de 2024 y pide Rust 1.85 o más nuevo.</p><p>Entre edición y edición, el lenguaje también suma cosas por los trenes. Dos que vas a usar: <code>async</code>/<code>await</code> (programación asíncrona, la versión 1.39 de noviembre de 2019, capítulo 9) y <code>let else</code> (la 1.65, noviembre de 2022, capítulo 6).</p></div><div class="lab" id="01-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Línea de tiempo de Rust: versiones, ediciones y adopción</h3></div><p class="hint">Elige un hito en la línea de tiempo (está a escala: mira los nueve años entre el primer borrador y la 1.0) o usa los botones «Anterior» y «Siguiente». Debajo, un deslizador de fechas calcula qué versión de Rust estaba estable ese día contando trenes de 42 días desde la 1.85.</p><style>
+[id="01-lab-2"] .r1l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:6px}
+[id="01-lab-2"] .r1l2-btns button{font-family:var(--f-mono);font-size:.74rem;padding:4px 8px}
+[id="01-lab-2"] .r1l2-btns button.r1l2-ado{font-family:var(--f-display)}
+[id="01-lab-2"] svg.r1l2-eje{display:block;width:100%;max-width:640px;height:auto;overflow:visible}
+[id="01-lab-2"] .r1l2-eje text{font:600 11px var(--f-display);fill:var(--muted)}
+[id="01-lab-2"] .r1l2-eje .r1l2-sel text{fill:var(--ink);font-weight:700}
+[id="01-lab-2"] .r1l2-eje line{stroke:var(--line);stroke-width:2}
+[id="01-lab-2"] .r1l2-eje .r1l2-v circle{fill:var(--card);stroke:var(--accent);stroke-width:2}
+[id="01-lab-2"] .r1l2-eje .r1l2-p circle{fill:var(--card);stroke:var(--good);stroke-width:2}
+[id="01-lab-2"] .r1l2-eje .r1l2-v.r1l2-sel circle{fill:var(--accent)}
+[id="01-lab-2"] .r1l2-eje .r1l2-p.r1l2-sel circle{fill:var(--good)}
+[id="01-lab-2"] .r1l2-eje line.r1l2-x{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}
+[id="01-lab-2"] .r1l2-eje line.r1l2-hoy{stroke:var(--warm);stroke-width:2}
+[id="01-lab-2"] .r1l2-eje .r1l2-lh{fill:var(--warm)}
+[id="01-lab-2"] .r1l2-eje g{cursor:pointer}
+[id="01-lab-2"] .r1l2-tit{font:700 1.05rem var(--f-display);margin:0}
+[id="01-lab-2"] .r1l2-tit small{font:500 .86rem var(--f-body);color:var(--muted);margin-left:8px}
+[id="01-lab-2"] ul.r1l2-trajo{margin:0;padding-left:1.2em;display:grid;gap:3px;font-size:.92rem}
+[id="01-lab-2"] .r1l2-fila{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+[id="01-lab-2"] .r1l2-tren{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;display:grid;gap:8px}
+[id="01-lab-2"] .r1l2-tren input[type=range]{width:100%;max-width:640px}
+[id="01-lab-2"] .r1l2-vs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:640px}
+[id="01-lab-2"] .r1l2-v3{border:1px solid var(--line);border-radius:8px;padding:6px 8px;text-align:center;background:var(--paper)}
+[id="01-lab-2"] .r1l2-v3 b{display:block;font:700 1rem var(--f-mono)}
+[id="01-lab-2"] .r1l2-v3 span{font:600 .68rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="01-lab-2"] .r1l2-v3.r1l2-est{border-color:var(--good);background:var(--good-soft)}
+[id="01-lab-2"] code{font-variation-settings:normal;font-variant-ligatures:none}
+</style>
+<div>
+  <span class="r1l2-rot">1. Elige un hito</span>
+  <div class="btns r1l2-btns" id="r1l2-btns" role="group" aria-label="Hitos de la historia de Rust"></div>
+</div>
+<div style="overflow-x:auto"><svg class="r1l2-eje" id="r1l2-eje" style="min-width:520px" viewBox="0 0 640 150" role="img" aria-label="Línea de tiempo a escala de Rust, de 2006 a 2027: arriba las versiones y los hitos del lenguaje, abajo la adopción. El hito elegido va resaltado y una línea roja marca diciembre de 2026."></svg></div>
+<h4 class="r1l2-tit" id="r1l2-tit"></h4>
+<div>
+  <span class="r1l2-rot">Lo que trajo o lo que fue</span>
+  <ul class="r1l2-trajo" id="r1l2-trajo"></ul>
+</div>
+<div class="r1l2-fila">
+  <button type="button" id="r1l2-prev">Anterior</button>
+  <button type="button" id="r1l2-next">Siguiente</button>
+</div>
+<div class="r1l2-tren">
+  <span class="r1l2-rot">2. Mueve una fecha: ¿qué versión estaba estable ese día?</span>
+  <input type="range" id="r1l2-fecha" min="0" max="1044" step="1" value="659" aria-label="Fecha, desde el 20 de febrero de 2025 hasta el 31 de diciembre de 2027">
+  <div class="r1l2-vs">
+    <div class="r1l2-v3"><span>nightly</span><b id="r1l2-n"></b></div>
+    <div class="r1l2-v3"><span>beta</span><b id="r1l2-b"></b></div>
+    <div class="r1l2-v3 r1l2-est"><span>estable</span><b id="r1l2-e"></b></div>
+  </div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r1l2-out"></span></div></div></section>
+<section><h2>Rust llega a Linux, Android, Windows y la nube</h2><div class="prose"><p>Con la 1.0 y los trenes, grandes empresas se animaron a escribir código nuevo en Rust. El criterio fue casi siempre el mismo: no reescribir lo viejo, sino escribir en Rust lo nuevo.</p><ul><li><b>Linux.</b> El núcleo de Linux está escrito en C desde 1991. En diciembre de 2022 se publicó <b>Linux 6.1</b>, la primera versión con soporte inicial para escribir módulos del núcleo en Rust (al principio, lo mínimo para construir uno de ejemplo). La documentación está en la <a href="https://docs.kernel.org/rust/index.html" target="_blank" rel="noopener">guía de Rust del kernel</a>.</li><li><b>Android.</b> En noviembre de 2025 Google informó que las vulnerabilidades de memoria de Android habían bajado a menos del 20 % del total por primera vez, después de 76 % en 2019 y 35 % en 2022.</li><li><b>Windows.</b> En 2023, el responsable de seguridad del sistema operativo de Microsoft dijo en una conferencia de seguridad que Windows empezaba a incorporar Rust en partes del núcleo, y no que se reescribiría todo. Es la misma estrategia: Rust para lo nuevo y para las piezas más expuestas.</li><li><b>La nube.</b> <b>Firecracker</b>, el monitor de máquinas virtuales ligeras con que <b>AWS</b> (<i>Amazon Web Services</i>, la nube de Amazon) corre servicios como Lambda (funciones que corren bajo demanda) y Fargate (contenedores sin servidores que administrar), está escrito en Rust. En 2021 se fundó la <b>Rust Foundation</b>, una organización sin fines de lucro que cuida el lenguaje, con AWS, Google, Microsoft y otras empresas entre sus miembros fundadores, para que Rust ya no dependa de una sola.</li></ul><p>Hay más: servidores web, herramientas de línea de comandos y, como verás en el capítulo 10, programas que corren dentro del navegador con WebAssembly. Una advertencia honesta: Rust no es el lenguaje de todo. Es más difícil de aprender que Python, Go o JavaScript, y para un servicio web común, cualquiera de ellos hace el trabajo. Rust brilla donde el costo de un error de memoria es alto o donde cada milisegundo y cada megabyte cuentan. El capítulo 11 vuelve sobre cuándo elegirlo.</p></div><div class="ml"><b>En la práctica</b><p><b>Cómo entra Rust en un proyecto que ya existe.</b> Casi nadie reescribe un programa grande. El patrón que usan Android, Linux y Windows es el mismo: se elige una pieza nueva o muy expuesta (un lector de formatos de archivo, un controlador, un analizador), se escribe en Rust y se conecta con el resto, que sigue en C o C++, a través de una <b>interfaz de funciones extranjeras</b> (<i>foreign function interface</i>, FFI). Así el código viejo no se toca y la superficie de errores de memoria solo crece menos. El capítulo 11 muestra cómo se conectan las dos mitades.</p></div></section>
+<section><h2>El analizador de registros: el programa que crece en todo el curso</h2><div class="prose"><p>Volvamos a Gonzalo. Los registros del servicio <code>pedidos</code> son texto: una línea por cosa que pasó, con campos separados por espacios. Estas son las doce líneas de la muestra que usa el curso, con las que empieza el incidente (el archivo completo de la noche, que genera un programa del proyecto, tiene 180.096 líneas y unos 12 MB):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">2026-11-27T19:39:58-05:00 INFO pedidos GET /api/v1/pedidos 200 41ms</span>
+<span class="ln">2026-11-27T19:39:59-05:00 INFO pedidos POST /api/v1/pedidos 201 87ms</span>
+<span class="ln">2026-11-27T19:40:00-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 23ms</span>
+<span class="ln">2026-11-27T19:40:01-05:00 WARN pedidos réplica 9 sin conexión a la base de datos</span>
+<span class="ln">2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms</span>
+<span class="ln">2026-11-27T19:40:03-05:00 WARN pedidos GET /api/v1/pedidos/59530 403 12ms</span>
+<span class="ln">2026-11-27T19:40:04-05:00 WARN pedidos réplica 10 sin conexión a la base de datos</span>
+<span class="ln">2026-11-27T19:40:05-05:00 ERROR pedidos GET /api/v1/pedidos 503 2001ms</span>
+<span class="ln">2026-11-27T19:40:06-05:00 INFO pedidos POST /api/v1/pedidos 201 95ms</span>
+<span class="ln">2026-11-27T19:40:07-05:00 INFO pedidos GET /api/v1/pedidos 200 38ms</span>
+<span class="ln">2026-11-27T19:40:08-05:00 INFO pedidos GET /salud/lista 200 3ms</span>
+<span class="ln">2026-11-27T19:40:09-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 19ms</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada línea tiene la <b>hora</b>, el <b>nivel</b> (<code>INFO</code>, <code>WARN</code> o <code>ERROR</code>), el <b>servicio</b> y, después, una petición (método, ruta, estado <b>HTTP</b> (<i>HyperText Transfer Protocol</i>, el protocolo de la web) y duración con el sufijo <code>ms</code>) o un mensaje libre, como «réplica 9 sin conexión…». Se ve el incidente a simple vista: en la línea 4, la réplica 9 pierde su conexión; en la 5, un <code>503</code> que tardó 2003 ms. Pero leer doce líneas es fácil; leer ciento ochenta mil, no.</p><p>El analizador convierte cada línea en un dato con forma (una <code>Linea</code>, o un <code>ErrorDeLinea</code> si la línea está dañada) y suma todas en un <code>Resumen</code>. Es el programa de todo el curso: cada capítulo agrega una pieza.</p></div><figure class="fig fig-flujo" id="01-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:760px" role="img" aria-label="El analizador de registros de Tienda Ejemplo. A la izquierda, el archivo de registros con tres líneas de la noche del incidente. Cada línea pasa por leer_linea, que devuelve o una Linea (con la hora, el nivel, el servicio y una petición o un mensaje) o un ErrorDeLinea. Las líneas leídas se suman en un Resumen que se imprime: líneas, peticiones, mensajes, ilegibles, niveles, estados, promedio y la más lenta. Abajo, el capítulo del curso que construye cada pieza.">
+<defs><marker id="f01d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<rect x="10" y="30" width="330" height="150" rx="8" class="caja"/>
+<text x="25" y="52" class="t t-s t-b t-mono" text-anchor="start">registros/muestra.log</text>
+<text x="25" y="78" class="t t-xs t-mono" text-anchor="start">19:40:00 INFO  GET …/59521 200 23ms</text>
+<text x="25" y="100" class="t t-xs t-mono" text-anchor="start">19:40:01 WARN  réplica 9 sin conexión</text>
+<text x="25" y="122" class="t t-xs t-mono" text-anchor="start">19:40:02 ERROR POST /api/v1/pedidos 503 2003ms</text>
+<text x="25" y="144" class="t t-xs t-mono" text-anchor="start">19:40:03 WARN  GET …/59530 403 12ms</text>
+<rect x="380" y="70" width="130" height="60" rx="8" class="caja"/>
+<text x="445.0" y="97.0" class="t t-s t-b t-mono" text-anchor="middle">leer_linea</text>
+<text x="445.0" y="112.0" class="t t-xs t-m" text-anchor="middle">texto → resultado</text>
+<line x1="340" y1="100" x2="380" y2="100" class="ln" marker-end="url(#f01d6-a)"/>
+<rect x="550" y="40" width="150" height="44" rx="8" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="625.0" y="59.0" class="t t-s t-b t-mono" text-anchor="middle">Ok(Linea)</text>
+<text x="625.0" y="74.0" class="t t-xs t-m" text-anchor="middle">toma prestado el texto</text>
+<rect x="550" y="116" width="150" height="44" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="625.0" y="135.0" class="t t-s t-b t-mono" text-anchor="middle">Err(ErrorDeLinea)</text>
+<text x="625.0" y="150.0" class="t t-xs t-m" text-anchor="middle">dice qué falló</text>
+<line x1="510" y1="90" x2="550" y2="66" class="ln" marker-end="url(#f01d6-a)"/>
+<line x1="510" y1="112" x2="550" y2="138" class="ln" marker-end="url(#f01d6-a)"/>
+<rect x="740" y="70" width="140" height="60" rx="8" class="caja"/>
+<text x="810.0" y="97.0" class="t t-s t-b t-mono" text-anchor="middle">Resumen</text>
+<text x="810.0" y="112.0" class="t t-xs t-m" text-anchor="middle">cuenta y promedia</text>
+<line x1="700" y1="62" x2="740" y2="90" class="ln" marker-end="url(#f01d6-a)"/>
+<line x1="700" y1="138" x2="740" y2="112" class="ln s-warm" marker-end="url(#f01d6-a)" style="stroke-dasharray:4 4"/>
+<text x="722" y="172" class="t t-xs k-warm" text-anchor="middle">ilegibles += 1</text>
+<rect x="10" y="215" width="880" height="62" rx="8" class="caja" style="fill:none;stroke:var(--line)"/>
+<text x="450" y="236" class="t t-xs t-mono" text-anchor="middle">líneas 12 · peticiones 10 · mensajes 2 · ilegibles 0</text>
+<text x="450" y="253" class="t t-xs t-mono" text-anchor="middle">INFO/WARN/ERROR 7 / 3 / 2 · 2xx/4xx/5xx 7 / 1 / 2</text>
+<text x="450" y="270" class="t t-xs t-mono" text-anchor="middle">promedio 432.2 ms · más lenta 2003 ms</text>
+<line x1="810" y1="130" x2="810" y2="215" class="ln" marker-end="url(#f01d6-a)"/>
+<text x="450" y="306" class="t t-xs t-m" text-anchor="middle">Lo que construye cada capítulo del curso</text>
+<rect x="20" y="316" width="114" height="44" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="77.0" y="335.0" class="t t-s t-b" text-anchor="middle">cap. 4</text>
+<text x="77.0" y="350.0" class="t t-xs t-m" text-anchor="middle">dueño</text>
+<rect x="144" y="316" width="114" height="44" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="201.0" y="335.0" class="t t-s t-b" text-anchor="middle">cap. 5</text>
+<text x="201.0" y="350.0" class="t t-xs t-m" text-anchor="middle">slices</text>
+<rect x="268" y="316" width="114" height="44" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="325.0" y="335.0" class="t t-s t-b" text-anchor="middle">cap. 6</text>
+<text x="325.0" y="350.0" class="t t-xs t-m" text-anchor="middle">enums</text>
+<rect x="392" y="316" width="114" height="44" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="449.0" y="335.0" class="t t-s t-b" text-anchor="middle">cap. 7</text>
+<text x="449.0" y="350.0" class="t t-xs t-m" text-anchor="middle">iteradores</text>
+<rect x="516" y="316" width="114" height="44" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="573.0" y="335.0" class="t t-s t-b" text-anchor="middle">cap. 8</text>
+<text x="573.0" y="350.0" class="t t-xs t-m" text-anchor="middle">errores</text>
+<rect x="640" y="316" width="114" height="44" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="697.0" y="335.0" class="t t-s t-b" text-anchor="middle">cap. 9</text>
+<text x="697.0" y="350.0" class="t t-xs t-m" text-anchor="middle">hilos</text>
+<rect x="764" y="316" width="114" height="44" rx="8" class="caja" style="fill:var(--card);stroke:var(--line)"/>
+<text x="821.0" y="335.0" class="t t-s t-b" text-anchor="middle">cap. 10</text>
+<text x="821.0" y="350.0" class="t t-xs t-m" text-anchor="middle">Wasm</text>
+</svg></div><figcaption><b>El analizador de registros.</b> A la izquierda, el archivo de registros. Cada línea pasa por <code>leer_linea</code>, que devuelve una <code>Linea</code> o un <code>ErrorDeLinea</code>. Las líneas leídas se suman en un <code>Resumen</code>. Abajo, el capítulo que construye cada pieza: el dueño de los datos (4), los slices (5), los enums (6), los iteradores (7), los errores (8), los hilos (9) y WebAssembly (10).</figcaption></figure><div class="prose"><p>El primer programa del analizador está en <code>examples/cap01_hola.rs</code> del proyecto. Lee una línea del incidente y dice qué encontró:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">use analizador::{ErrorDeLinea, Evento, leer_linea};</span>
+<span class="ln"></span>
+<span class="ln">fn main() -&gt; Result&lt;(), ErrorDeLinea&gt; {</span>
+<span class="ln">    println!("Hola, analizador de Tienda Ejemplo");</span>
+<span class="ln"></span>
+<span class="ln">    let texto = "2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms";</span>
+<span class="ln">    let linea = leer_linea(texto)?;</span>
+<span class="ln"></span>
+<span class="ln">    println!("hora:     {}", linea.hora);</span>
+<span class="ln">    println!("nivel:    {}", linea.nivel);</span>
+<span class="ln">    println!("servicio: {}", linea.servicio);</span>
+<span class="ln">    if let Evento::Peticion { metodo, ruta, estado, ms } = linea.evento {</span>
+<span class="ln">        println!("petición: {metodo} {ruta} respondió {estado} en {ms} ms");</span>
+<span class="ln">    }</span>
+<span class="ln">    Ok(())</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>No hace falta entender todo hoy. Línea por línea:</p><ul><li><code>use analizador::{…}</code>: trae tres piezas de la biblioteca del proyecto (<code>leer_linea</code> y dos tipos) para poder nombrarlas.</li><li><code>fn main() -&gt; Result&lt;(), ErrorDeLinea&gt;</code>: <code>main</code> es donde empieza el programa. Su resultado es un <code>Result</code>, el tipo de Rust para «salió bien o falló con este error»; el capítulo 8 lo explica. No hay excepciones: un error es un valor más.</li><li><code>let texto = "…";</code>: guarda la línea en una variable. En Rust las variables no cambian salvo que lo pidas (<code>let mut</code>).</li><li><code>leer_linea(texto)?</code>: convierte el texto en una <code>Linea</code>. El <code>?</code> quiere decir «si falló, termina y devuelve el error; si salió bien, dame el resultado».</li><li><code>if let Evento::Peticion { … } = linea.evento</code>: una línea puede ser una petición o un mensaje (dos formas de un mismo tipo, un <code>enum</code>, capítulo 6); este <code>if let</code> entra solo si es una petición y saca sus cuatro campos.</li><li><code>println!</code>: imprime. El signo de exclamación dice que es una <b>macro</b> (<i>macro</i>), no una función (capítulo 11).</li></ul><p>Con Rust instalado (el capítulo 3 explica cómo), se corre con <code>cargo run --example cap01_hola</code> (<code>cargo</code> es la herramienta que compila y corre los proyectos de Rust):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">Hola, analizador de Tienda Ejemplo</span>
+<span class="ln">hora:     2026-11-27T19:40:02-05:00</span>
+<span class="ln">nivel:    ERROR</span>
+<span class="ln">servicio: pedidos</span>
+<span class="ln">petición: POST /api/v1/pedidos respondió 503 en 2003 ms</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Hay algo que no se ve y que es la razón de este curso: <code>linea.hora</code>, <code>linea.servicio</code> y los demás textos <b>no son copias</b>. Apuntan al texto original. Ese ahorro, que en C sería una fuente de errores de memoria (¿y si el texto original se libera antes?), en Rust es seguro, y el capítulo 5 explica por qué.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Corre el primer programa y busca el incidente en la muestra</h3></div><p>Descarga el proyecto <code>analizador-rs</code>, comprueba que tienes Rust (necesitas 1.85 o más nuevo; si <code>cargo --version</code> no se reconoce, mira el <a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">capítulo 3</a> o instala desde <a href="https://rustup.rs/" target="_blank" rel="noopener">rustup.rs</a> y abre una terminal nueva) y corre los dos programas del capítulo. La primera vez, <code>cargo</code> descarga de crates.io las dependencias de los ejemplos: hace falta conexión a internet y tarda un poco.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>cd $HOME</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -L -o analizador-rs.zip https://aaramirez.github.io/rust/analizador-rs.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Expand-Archive analizador-rs.zip -DestinationPath .</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd analizador-rs</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cd ~</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -L -o analizador-rs.zip https://aaramirez.github.io/rust/analizador-rs.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip analizador-rs.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd analizador-rs</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Desde la carpeta <code>analizador-rs</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo --version</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap01_hola</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap01_incidente</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo test</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Mira la versión de <code>cargo</code> y confirma que es 1.85 o más nueva.</span></li><li><span>Corre <code>cap01_hola</code> y compara cada línea con la línea del registro que lee.</span></li><li><span>Corre <code>cap01_incidente</code>. Abre <code>examples/cap01_incidente.rs</code> y busca dónde decide qué es una petición fallida (<code>estado &gt;= 500</code>).</span></li><li><span>En <code>examples/cap01_hola.rs</code>, cambia el estado <code>503</code> (el que va antes de <code>2003ms</code>) por <code>5O3</code>, con la letra O, guarda y vuelve a correr.</span></li></ol><p><b>Qué observar:</b> <code>cap01_hola</code> imprime las cinco líneas de arriba. <code>cap01_incidente</code> encuentra las dos peticiones fallidas de la muestra: <code>línea 5: /api/v1/pedidos -&gt; 503 en 2003 ms</code> y <code>línea 8: /api/v1/pedidos -&gt; 503 en 2001 ms</code>, y termina con <code>2 de 10 peticiones fallaron</code>. Con la letra O, el programa no compila mal ni lee basura: se detiene con <code>Error: EstadoInvalido("5O3")</code>, es decir, el error de la línea dañada llega a <code>main</code> como un valor y sale como mensaje. <code>cargo test</code> corre las pruebas de la biblioteca. Los tiempos y los mensajes de descarga cambian de una máquina a otra.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Mover los errores de memoria del momento de ejecución al momento de compilación.</b> C y C++ aceptan los cuatro errores clásicos (usar memoria liberada, liberarla dos veces, desbordar un búfer y el puntero nulo) y los pagan en producción; cerca del 70 % de las fallas graves de seguridad de Microsoft y de Chromium vienen de la memoria. Graydon Hoare empezó Rust en 2006, Mozilla lo patrocinó en 2009 y lo anunció en 2010, y la 1.0 (15-5-2015) prometió estabilidad con trenes de seis semanas y ediciones cada tres años. Hoy está en Linux (6.1), Android, Windows y la nube, casi siempre en código nuevo. El analizador de Gonzalo ya lee una línea del incidente. El <a href="https://aaramirez.github.io/rust/02-memoria.html" target="_blank" rel="noopener">próximo capítulo</a> explica cómo lo logra Rust sin recolector de basura (<i>garbage collector</i>).</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Cuáles son los cuatro errores clásicos de memoria?</summary><p>Usar memoria liberada, liberar dos veces el mismo bloque, desbordar un búfer (leer o escribir más allá del final de un arreglo) y usar un puntero nulo.</p></details><details><summary>¿Por qué en C esos errores pueden pasar las pruebas y fallar en producción?</summary><p>Porque son comportamiento indefinido: el compilador acepta el programa y no promete qué pasa; el resultado depende de qué más esté en memoria en ese momento.</p></details><details><summary>¿Qué cifra comparten Microsoft y Chromium?</summary><p>Que cerca del 70 % de sus vulnerabilidades o errores graves de seguridad son problemas de seguridad de memoria.</p></details><details><summary>¿Qué ofrece Rust frente a C en esos cuatro errores?</summary><p>Que el compilador los rechace (o, para el índice fuera de rango que llega al correr, que el programa se detenga con un mensaje claro), en vez de dejarlos pasar.</p></details><details><summary>¿Cada cuánto sale una versión de Rust y qué es una edición?</summary><p>Cada seis semanas sale una versión estable; una edición (2015, 2018, 2021, 2024) agrupa cada tres años más o menos los cambios que no caben sin romper algo, y cada proyecto elige la suya en <code>Cargo.toml</code>.</p></details><details><summary>¿Cómo entra Rust en proyectos como Linux o Android?</summary><p>Como código nuevo o de las piezas más expuestas, conectado con el código viejo en C o C++, sin reescribirlo todo.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el comportamiento indefinido en C y por qué un compilador puede optimizar suponiendo que nunca ocurre?<small>Pista: busca «undefined behavior compiler optimization».</small></li><li>¿Cómo se asigna un CVE y qué mide la puntuación CVSS (<i>Common Vulnerability Scoring System</i>, la escala de gravedad)?<small>Pista: busca «CVE CVSS score».</small></li><li>¿Qué es un módulo del núcleo de Linux y por qué es delicado escribirlo en C?<small>Pista: busca «Linux loadable kernel module».</small></li><li>¿Qué fue Servo después de Mozilla, y quién lo mantiene hoy?<small>Pista: busca «Servo browser engine Linux Foundation».</small></li><li>¿Qué es LLVM (una infraestructura para construir compiladores) y qué papel tiene en el compilador de Rust?<small>Pista: busca «rustc codegen LLVM».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://blog.rust-lang.org/2015/05/15/Rust-1.0/" target="_blank" rel="noopener">Announcing Rust 1.0 <small>el anuncio oficial (15 de mayo de 2015), en inglés</small></a><a class="vid" href="https://www.technologyreview.com/2023/02/14/1067869/rust-worlds-fastest-growing-programming-language/" target="_blank" rel="noopener">How Rust went from a side project to the world's most-loved programming language <small>MIT Technology Review, 2023, la historia de Graydon Hoare y el ascensor, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/" target="_blank" rel="noopener">El libro de Rust <small>el manual oficial, gratuito</small></a><a class="vid" href="https://doc.rust-lang.org/edition-guide/" target="_blank" rel="noopener">La guía de ediciones <small>qué trae cada edición y por qué son compatibles, en inglés</small></a><a class="vid" href="https://blog.rust-lang.org/releases/" target="_blank" rel="noopener">Todas las versiones de Rust <small>el calendario de los trenes, en inglés</small></a><a class="vid" href="https://www.chromium.org/Home/chromium-security/memory-safety/" target="_blank" rel="noopener">Memory safety en Chromium <small>de dónde sale el 70 %, en inglés</small></a><a class="vid" href="https://blog.google/security/rust-in-android-move-fast-fix-things/" target="_blank" rel="noopener">Rust in Android: move fast and fix things <small>Google, noviembre de 2025, en inglés</small></a><a class="vid" href="https://lwn.net/Articles/910762/" target="_blank" rel="noopener">Rust support in Linux 6.1 <small>LWN.net (sitio de noticias del mundo Linux), octubre de 2022, en inglés</small></a><a class="vid" href="https://www.microsoft.com/en-us/msrc/blog/2019/07/we-need-a-safer-systems-programming-language" target="_blank" rel="noopener">We need a safer systems programming language <small>MSRC, julio de 2019, de dónde sale el 70 % de Microsoft, en inglés</small></a><a class="vid" href="https://play.rust-lang.org/" target="_blank" rel="noopener">Rust Playground <small>probar Rust en el navegador</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="01-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const NS="http://www.w3.org/2000/svg";
+  const mk=(n,at)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);return e;};
+  const L=(t,s)=>({t:t,s:s});
+  const libres=()=>[L("",'libre'),L("",'libre'),L("",'libre'),L("",'libre'),L("",'libre'),L("",'libre')];
+  const ERR=[
+    {nom:"1. Usar memoria liberada",
+     c:['char *pedido = malloc(32);','strcpy(pedido, "pedido-59521");','free(pedido);','printf("%s\\n", pedido);'],
+     malo:3,
+     pasos:[
+       {l:-1,m:libres(),p:[],n:"Memoria sin usar. El programa todavía no pidió nada."},
+       {l:0,m:[L("bloque",'dueno'),L("",'dueno'),L("",'dueno'),L("",'libre'),L("",'libre'),L("",'libre')],p:[{n:"pedido",a:0}],n:"malloc reservó un bloque y el puntero pedido guarda su dirección."},
+       {l:1,m:[L("pedi",'dueno'),L("do-5",'dueno'),L("9521",'dueno'),L("",'libre'),L("",'libre'),L("",'libre')],p:[{n:"pedido",a:0}],n:"strcpy copió el texto dentro del bloque."},
+       {l:2,m:[L("pedi",'liberado'),L("do-5",'liberado'),L("9521",'liberado'),L("",'libre'),L("",'libre'),L("",'libre')],p:[{n:"pedido",a:0}],n:"free devolvió el bloque, pero pedido sigue guardando la misma dirección: es un puntero colgante (<i>dangling pointer</i>)."},
+       {l:3,peligro:true,n:"printf usa el bloque que ya no es del programa."}
+     ],
+     res:[
+       {k:"ok",s:"pedido-59521",n:"Esta vez parece que funciona: el texto todavía estaba ahí, porque nadie reusó el bloque. Es la peor suerte: el error no se nota.",m:[L("pedi",'liberado'),L("do-5",'liberado'),L("9521",'liberado'),L("",'libre'),L("",'libre'),L("",'libre')]},
+       {k:"bad",s:"@£\u0007kÿd-5...",n:"Otra parte del programa pidió memoria y recibió ese mismo bloque: ahora hay datos de otro cliente donde se esperaba el pedido. Se imprime basura.",m:[L("otro",'malo'),L("cliente",'malo'),L("...",'malo'),L("",'libre'),L("",'libre'),L("",'libre')]},
+       {k:"crash",s:"Segmentation fault (core dumped)",n:"El sistema operativo había quitado esa página de memoria al programa y lo cortó en seco.",m:[L("",'liberado'),L("",'liberado'),L("",'liberado'),L("",'libre'),L("",'libre'),L("",'libre')]}
+     ],
+     r:[{t:"Usar un valor después de entregarlo",code:'fn main() {\n    let pedido = String::from("pedido-59521");\n    drop(pedido);\n    println!("{pedido}");\n}',
+         out:'error[E0382]: borrow of moved value: `pedido`\n --> error.rs:4:16\n  |\n2 |     let pedido = String::from("pedido-59521");\n  |         ------ move occurs because `pedido` has type `String`, which does not implement the `Copy` trait\n3 |     drop(pedido);\n  |          ------ value moved here\n4 |     println!("{pedido}");\n  |                ^^^^^^ value borrowed here after move\n  |\nhelp: consider cloning the value if the performance cost is acceptable\n  |\n3 |     drop(pedido.clone());\n  |                ++++++++'},
+        {t:"Una referencia que sobrevive a su dueño",code:'fn main() {\n    let referencia;\n    {\n        let pedido = String::from("pedido-59521");\n        referencia = &pedido;\n    }\n    println!("{referencia}");\n}',
+         out:'error[E0597]: `pedido` does not live long enough\n --> error.rs:5:22\n  |\n4 |         let pedido = String::from("pedido-59521");\n  |             ------ binding `pedido` declared here\n5 |         referencia = &pedido;\n  |                      ^^^^^^^ borrowed value does not live long enough\n6 |     }\n  |     - `pedido` dropped here while still borrowed\n7 |     println!("{referencia}");\n  |                ---------- borrow later used here'}],
+     fin:"En Rust, el compilador sabe que <code>drop(pedido)</code> le quitó la propiedad: cualquier uso posterior es un error de compilación, así que el programa no llega a existir."},
+    {nom:"2. Liberar dos veces",
+     c:['char *pedido = malloc(32);','free(pedido);','free(pedido);'],
+     malo:2,
+     pasos:[
+       {l:-1,m:libres(),p:[],n:"Memoria sin usar."},
+       {l:0,m:[L("bloque",'dueno'),L("",'dueno'),L("",'dueno'),L("",'libre'),L("",'libre'),L("",'libre')],p:[{n:"pedido",a:0}],n:"malloc reservó un bloque."},
+       {l:1,m:[L("libre",'liberado'),L("",'liberado'),L("",'liberado'),L("",'libre'),L("",'libre'),L("",'libre')],p:[{n:"pedido",a:0}],n:"Primer free: el administrador anota el bloque como libre. Hasta aquí, todo bien."},
+       {l:2,peligro:true,n:"Segundo free sobre la misma dirección: el bloque ya estaba en la lista de libres."}
+     ],
+     res:[
+       {k:"crash",s:"free(): double free detected in tcache 2\nAborted (core dumped)",n:"Algunos administradores de memoria detectan el engaño y cortan el programa: un buen resultado, dentro de lo malo.",m:[L("",'malo'),L("",'malo'),L("",'malo'),L("",'libre'),L("",'libre'),L("",'libre')]},
+       {k:"bad",s:"(sin mensaje)",n:"Otros no lo detectan: el bloque queda dos veces en la lista de libres. Dos malloc futuros recibirán la misma dirección y dos partes del programa creerán que son dueñas del mismo bloque. El fallo aparece mucho después, lejos de la causa.",m:[L("lista",'malo'),L("corrupta",'malo'),L("",'malo'),L("",'libre'),L("",'libre'),L("",'libre')]}
+     ],
+     r:[{t:"Entregar dos veces el mismo valor",code:'fn main() {\n    let pedido = String::from("pedido-59521");\n    drop(pedido);\n    drop(pedido);\n}',
+         out:'error[E0382]: use of moved value: `pedido`\n --> error.rs:4:10\n  |\n2 |     let pedido = String::from("pedido-59521");\n  |         ------ move occurs because `pedido` has type `String`, which does not implement the `Copy` trait\n3 |     drop(pedido);\n  |          ------ value moved here\n4 |     drop(pedido);\n  |          ^^^^^^ value used here after move\n  |\nhelp: consider cloning the value if the performance cost is acceptable\n  |\n3 |     drop(pedido.clone());\n  |                ++++++++'}],
+     fin:"En Rust, la segunda llamada es un uso de un valor que ya no es tuyo: el mismo error E0382. Liberar dos veces es imposible de escribir."},
+    {nom:"3. Desbordar un búfer",
+     c:['int tiempos[3] = {41, 87, 23};','int i = 5;','printf("%d\\n", tiempos[i]);'],
+     malo:2,
+     pasos:[
+       {l:-1,m:libres(),p:[],n:"Memoria sin usar."},
+       {l:0,m:[L("41",'dueno'),L("87",'dueno'),L("23",'dueno'),L("relleno",'ajeno'),L("cont.",'ajeno'),L("total",'ajeno')],p:[{n:"tiempos",a:0}],n:"El arreglo tiene tres casillas. Las siguientes pertenecen a otras variables del programa."},
+       {l:1,m:[L("41",'dueno'),L("87",'dueno'),L("23",'dueno'),L("relleno",'ajeno'),L("cont.",'ajeno'),L("total",'ajeno')],p:[{n:"tiempos",a:0}],n:"i vale 5, que está fuera de las posiciones 0, 1 y 2."},
+       {l:2,peligro:true,n:"printf lee tiempos[5]: la casilla 5, más allá del final. C no revisa el índice."}
+     ],
+     res:[
+       {k:"bad",s:"1953",n:"Imprime el valor de otra variable (la variable total) como si fuera un tiempo. El programa sigue y nadie nota el error. Con una escritura en vez de una lectura, pisaría la variable ajena.",m:[L("41",'dueno'),L("87",'dueno'),L("23",'dueno'),L("relleno",'ajeno'),L("cont.",'ajeno'),L("1953",'malo')]},
+       {k:"bad",s:"21845",n:"Otra corrida, otra máquina o otro compilador pueden dejar en esa casilla otro número cualquiera. El resultado cambia sin que el programa cambie.",m:[L("41",'dueno'),L("87",'dueno'),L("23",'dueno'),L("relleno",'ajeno'),L("cont.",'ajeno'),L("21845",'malo')]},
+       {k:"ok",s:"0",n:"A veces la casilla vecina vale 0 y todo parece normal. Un error que a veces no se nota es el más difícil de encontrar.",m:[L("41",'dueno'),L("87",'dueno'),L("23",'dueno'),L("relleno",'ajeno'),L("cont.",'ajeno'),L("0",'malo')]}
+     ],
+     r:[{t:"Con un índice que el compilador conoce",code:'fn main() {\n    let tiempos = [41, 87, 23];\n    let i = 5;\n    println!("{}", tiempos[i]);\n}',
+         out:'error: this operation will panic at runtime\n --> error.rs:4:20\n  |\n4 |     println!("{}", tiempos[i]);\n  |                    ^^^^^^^^^^ index out of bounds: the length is 3 but the index is 5\n  |\n  = note: `#[deny(unconditional_panic)]` on by default'},
+        {t:"Con un índice que llega al correr",code:'fn main() {\n    let tiempos = [41, 87, 23];\n    let i = std::env::args().count() + 4;\n    println!("{}", tiempos[i]);\n}',
+         out:'(compila; al correr se detiene con código 101)\n\nthread \'main\' (25648) panicked at error.rs:4:20:\nindex out of bounds: the len is 3 but the index is 5\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace'}],
+     fin:"En Rust, un índice fuera de rango o no compila (si el compilador lo ve) o detiene el programa con un mensaje claro y la línea del fallo. Nunca lee la casilla del vecino."},
+    {nom:"4. Puntero nulo",
+     c:['char *cliente = buscar_cliente(59530);','printf("%zu\\n", strlen(cliente));'],
+     malo:1,
+     pasos:[
+       {l:-1,m:libres(),p:[],n:"Memoria sin usar."},
+       {l:0,m:libres(),p:[{n:"cliente",a:-1}],n:"El cliente 59530 no existe, así que buscar_cliente devuelve NULL: el puntero no apunta a nada."},
+       {l:1,peligro:true,n:"strlen intenta contar los caracteres de algo que no existe."}
+     ],
+     res:[
+       {k:"crash",s:"Segmentation fault (core dumped)",n:"El sistema operativo no deja leer la dirección 0 y corta el programa. Es el resultado «bueno»: al menos falla.",m:libres(),p:[{n:"cliente",a:-1,mal:true}]},
+       {k:"bad",s:"4294967295",n:"En un equipo sin esa protección (un microcontrolador, por ejemplo) leería la dirección 0 y seguiría con basura. Lo que pasa depende de la plataforma.",m:libres(),p:[{n:"cliente",a:-1,mal:true}]}
+     ],
+     r:[{t:"Un cliente que puede no existir",code:'fn buscar(id: u32) -> Option<String> {\n    if id == 59521 { Some(String::from("Renata")) } else { None }\n}\n\nfn main() {\n    let cliente = buscar(59530);\n    println!("{}", cliente.to_uppercase());\n}',
+         out:'error[E0599]: no method named `to_uppercase` found for enum `Option<T>` in the current scope\n --> error.rs:6:28\n  |\n6 |     println!("{}", cliente.to_uppercase());\n  |                            ^^^^^^^^^^^^ method not found in `Option<String>`\n  |\nhelp: consider using `Option::expect` to unwrap the `String` value, panicking if the value is an `Option::None`\n  |\n6 |     println!("{}", cliente.expect("REASON").to_uppercase());\n  |                           +++++++++++++++++'}],
+     fin:"En Rust las referencias nunca son nulas. Lo que puede faltar es un <code>Option</code>, y el compilador no deja usarlo como si siempre estuviera: obliga a decidir qué hacer si falta."}
+  ];
+  let ie=0,paso=0,ires=0,comp=false;
+  function leyenda(html){const o=$("#r1l1-out");o.textContent="";const s=document.createElement("span");s.innerHTML=html;o.appendChild(s);}
+  function botones(){
+    const c=$("#r1l1-btns");c.textContent="";
+    ERR.forEach((e,i)=>{const b=document.createElement("button");b.type="button";b.textContent=e.nom;b.setAttribute("aria-pressed",i===ie?"true":"false");
+      b.addEventListener("click",()=>{ie=i;paso=0;ires=0;comp=false;pintar();});c.appendChild(b);});
+  }
+  function memoria(celdas,ptrs,malo){
+    const svg=$("#r1l1-mem");svg.textContent="";
+    const w=60,x0=14,y0=40;
+    celdas.forEach((c,i)=>{
+      svg.appendChild(mk("rect",{x:x0+i*(w+2),y:y0,width:w,height:46,rx:6,class:"r1l1-"+c.s}));
+      const t=mk("text",{x:x0+i*(w+2)+w/2,y:y0+27,"text-anchor":"middle"});t.textContent=c.t;svg.appendChild(t);
+      const m=mk("text",{x:x0+i*(w+2)+w/2,y:y0+62,"text-anchor":"middle",class:"r1l1-m"});m.textContent=String(i);svg.appendChild(m);
+    });
+    const tt=mk("text",{x:14,y:16,class:"r1l1-m"});tt.textContent="memoria (casillas numeradas)";svg.appendChild(tt);
+    ptrs.forEach((p,k)=>{
+      const cls=p.mal?"r1l1-ptrm":"r1l1-ptr";
+      const bx=14+k*0,by=112;
+      if(p.a<0){
+        svg.appendChild(mk("rect",{x:14,y:by,width:110,height:28,rx:6,class:"r1l1-libre"}));
+        const t=mk("text",{x:69,y:by+18,"text-anchor":"middle"});t.textContent=p.n+" = NULL";svg.appendChild(t);
+        const t2=mk("text",{x:150,y:by+18,class:"r1l1-m"});t2.textContent="no apunta a nada";svg.appendChild(t2);
+      }else{
+        const cx=x0+p.a*(w+2)+w/2;
+        svg.appendChild(mk("path",{d:"M "+cx+" 126 L "+cx+" 96",class:cls,"marker-end":"url(#r1l1-fl)"}));
+        const t=mk("text",{x:cx,y:142,"text-anchor":"middle"});t.textContent=p.n;svg.appendChild(t);
+      }
+    });
+    const d=mk("defs",{});const mr=mk("marker",{id:"r1l1-fl",viewBox:"0 0 10 10",refX:"9",refY:"5",markerWidth:"7",markerHeight:"7",orient:"auto"});
+    mr.appendChild(mk("path",{d:"M0 0L10 5L0 10z",fill:"currentColor"}));d.appendChild(mr);svg.insertBefore(d,svg.firstChild);
+  }
+  function codigoC(lin,malo){
+    const pre=$("#r1l1-ccod");pre.textContent="";
+    ERR[ie].c.forEach((s,i)=>{const sp=document.createElement("span");sp.className="r1l1-lin"+(i===lin?(i===malo&&paso===ERR[ie].pasos.length-1?" r1l1-mal":" r1l1-act"):"");sp.textContent=s;pre.appendChild(sp);});
+  }
+  function codigoR(){
+    const e=ERR[ie];const pre=$("#r1l1-rcod");pre.textContent="";
+    const sub=document.createElement("div");sub.className="r1l1-sub";sub.textContent=e.r.map(x=>x.t).join("  ·  ");
+    e.r.forEach((x,i)=>{
+      const h=document.createElement("div");h.className="r1l1-sub";h.textContent=(e.r.length>1?(i+1)+". ":"")+x.t;pre.appendChild(h);
+      const c=document.createElement("span");c.style.display="block";c.textContent=x.code;pre.appendChild(c);
+    });
+    const res=$("#r1l1-rres");res.textContent="";
+    if(comp){
+      e.r.forEach((x,i)=>{
+        const h=document.createElement("div");h.className="r1l1-sub";h.textContent="rustc"+(e.r.length>1?" ("+(i+1)+")":"");res.appendChild(h);
+        const p=document.createElement("pre");p.className="r1l1-err";p.textContent=x.out;res.appendChild(p);
+      });
+    }
+  }
+  function pintar(){
+    botones();
+    const e=ERR[ie];const ps=e.pasos[paso];
+    $("#r1l1-paso").disabled=paso>=e.pasos.length-1;
+    $("#r1l1-otra").disabled=paso<e.pasos.length-1||e.res.length<2;
+    const sal=$("#r1l1-csal");sal.className="r1l1-sal";sal.textContent="";
+    if(ps.peligro){
+      const r=e.res[ires%e.res.length];
+      memoria(r.m,r.p||ps.p||e.pasos[paso-1].p,e.malo);
+      sal.className="r1l1-sal r1l1-"+r.k;sal.textContent=r.s;
+      leyenda("<b>En C ("+e.nom.slice(3).toLowerCase()+"), simulado.</b> "+r.n+" <em>Corrida "+(ires%e.res.length+1)+" de "+e.res.length+".</em> "+e.fin);
+    }else{
+      memoria(ps.m,ps.p,e.malo);
+      sal.textContent=ps.l<0?"(todavía no se ejecutó nada)":"";
+      leyenda("<b>Paso "+paso+" de "+(e.pasos.length-1)+".</b> "+ps.n+" Pulsa «Paso» para seguir y «Compilar» para ver qué diría Rust.");
+    }
+    codigoC(ps.l,e.malo);
+    codigoR();
+    $("#r1l1-comp").textContent=comp?"Ocultar el mensaje":"Compilar";
+  }
+  $("#r1l1-paso").addEventListener("click",()=>{if(paso<ERR[ie].pasos.length-1){paso++;pintar();}});
+  $("#r1l1-otra").addEventListener("click",()=>{ires++;pintar();});
+  $("#r1l1-reinicio").addEventListener("click",()=>{paso=0;ires=0;pintar();});
+  $("#r1l1-comp").addEventListener("click",()=>{comp=!comp;pintar();
+    if(comp)leyenda("<b>Rust (mensaje real).</b> "+ERR[ie].fin);});
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="01-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const URL_CURSO="https://aaramirez.github.io/rust/";
+  const cap=(n,slug)=>'<a href="'+URL_CURSO+slug+'.html">capítulo '+n+'</a>';
+  // k: v = lenguaje, p = adopción. anio: año decimal, para ubicar el punto a escala.
+  const HITOS=[
+    {k:"v",corto:"2006",anio:2006.5,fecha:"2006",nombre:"El ascensor",
+      trajo:["Graydon Hoare, programador de Mozilla en Vancouver, empieza a diseñar un lenguaje en su tiempo libre después de que el ascensor de su edificio se descompusiera otra vez.","Según MIT Technology Review (2023), la idea era evitar los errores de memoria que causan muchos de esos fallos."],
+      donde:"El "+cap(1,"01-por-que-rust")+" cuenta este origen."},
+    {k:"v",corto:"2009",anio:2009.5,fecha:"2009",nombre:"Mozilla lo patrocina",
+      trajo:["Mozilla decide patrocinar oficialmente el proyecto: sigue siendo abierto, pero la empresa paga ingenieros para trabajar en él."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"v",corto:"2010",anio:2010.5,fecha:"2010",nombre:"Se presenta en público",
+      trajo:["En una conferencia de Mozilla en Columbia Británica se presenta el lenguaje experimental."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"v",corto:"1.0",anio:2015.37,fecha:"15 de mayo de 2015",nombre:"Rust 1.0",
+      trajo:["Marca el fin de años de cambios que rompían programas y el comienzo del compromiso con la estabilidad.","Desde aquí, los cambios que rompen código quedan prácticamente fuera de juego (con excepciones, como corregir errores del compilador)."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"p",corto:"Stylo",anio:2017.87,fecha:"2017",nombre:"Stylo en Firefox 57",
+      trajo:["El motor de estilos CSS de Firefox Quantum viene de Servo, el motor experimental de Mozilla escrito en Rust."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"p",corto:"Firecracker",anio:2018.9,fecha:"2018",nombre:"Firecracker, de AWS",
+      trajo:["Un monitor de máquinas virtuales ligeras escrito en Rust, desarrollado en AWS para servicios como Lambda y Fargate."],
+      donde:"El "+cap(1,"01-por-que-rust")+" lo nombra entre los usos en la nube."},
+    {k:"v",corto:"1.31",anio:2018.93,fecha:"6 de diciembre de 2018",nombre:"Rust 1.31 y la edición 2018",
+      trajo:["Estrena la segunda edición, la de 2018.","Con ella llegan los préstamos no léxicos (<i>non-lexical lifetimes</i>), que hacen más amable al verificador de préstamos."],
+      donde:"Los préstamos están en el "+cap(5,"05-prestamos-y-lifetimes")+"."},
+    {k:"p",corto:"MSRC",anio:2019.55,fecha:"julio de 2019",nombre:"El 70 % de Microsoft",
+      trajo:["El blog de seguridad de Microsoft informa que cerca del 70 % de los CVE que asigna cada año son problemas de seguridad de memoria."],
+      donde:"El "+cap(1,"01-por-que-rust")+", sección «Por qué importan»."},
+    {k:"v",corto:"1.39",anio:2019.85,fecha:"7 de noviembre de 2019",nombre:"Rust 1.39: async/await",
+      trajo:["Llegan las palabras clave <code>async</code> y <code>await</code> para escribir código asíncrono."],
+      donde:"El "+cap(9,"09-concurrencia")+"."},
+    {k:"p",corto:"Foundation",anio:2021.1,fecha:"2021",nombre:"La Rust Foundation",
+      trajo:["Nace la organización sin fines de lucro que cuida el lenguaje, con AWS, Google, Microsoft y otras empresas entre sus miembros fundadores."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"v",corto:"1.56",anio:2021.8,fecha:"21 de octubre de 2021",nombre:"Rust 1.56 y la edición 2021",
+      trajo:["Estrena la edición 2021: la tercera."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"v",corto:"1.65",anio:2022.84,fecha:"3 de noviembre de 2022",nombre:"Rust 1.65: let else",
+      trajo:["Llega <code>let else</code>, que abre un valor o sale del bloque si no es lo esperado."],
+      donde:"El "+cap(6,"06-structs-y-enums")+"."},
+    {k:"p",corto:"Android 35 %",anio:2022.92,fecha:"1 de diciembre de 2022",nombre:"Android: de 76 % a 35 %",
+      trajo:["Google informa que las vulnerabilidades de memoria de Android bajaron de 76 % en 2019 a 35 % en 2022, con código nuevo en lenguajes seguros en memoria, entre ellos Rust."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"p",corto:"Linux 6.1",anio:2022.95,fecha:"diciembre de 2022",nombre:"Linux 6.1",
+      trajo:["Primera versión del núcleo de Linux con soporte inicial para escribir módulos en Rust: lo mínimo para construir uno de ejemplo."],
+      donde:"El "+cap(1,"01-por-que-rust")+" y, a fondo, el "+cap(11,"11-unsafe-y-ffi")+"."},
+    {k:"p",corto:"Windows",anio:2023.2,fecha:"2023",nombre:"Rust en el núcleo de Windows",
+      trajo:["En la conferencia BlueHat, el responsable de seguridad del sistema operativo de Microsoft dijo que Windows empezaba a incorporar Rust en partes del núcleo, sin reescribirlo todo."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"v",corto:"1.85",anio:2025.14,fecha:"20 de febrero de 2025",nombre:"Rust 1.85 y la edición 2024",
+      trajo:["Estrena la edición 2024, la cuarta.","Es la versión mínima que pide el proyecto <code>analizador-rs</code>."],
+      donde:"El "+cap(3,"03-herramientas")+" muestra cómo se elige la edición."},
+    {k:"p",corto:"Android &lt;20 %",anio:2025.87,fecha:"13 de noviembre de 2025",nombre:"Android: menos del 20 %",
+      trajo:["Google informa que las vulnerabilidades de memoria de Android bajaron, por primera vez, por debajo del 20 % del total."],
+      donde:"El "+cap(1,"01-por-que-rust")+"."},
+    {k:"v",corto:"1.100",anio:2026.87,fecha:"12 de noviembre de 2026",nombre:"Rust 1.100",
+      trajo:["Es la versión estable de este curso; la 1.100.1, una corrección, salió el 27 de noviembre.","Quince trenes de seis semanas después de la 1.85."],
+      donde:"Todo el curso se probó con la 1.100.1."}
+  ];
+  HITOS.sort((a,b)=>a.anio-b.anio);
+  let actual=HITOS.findIndex(h=>h.corto==="1.0");
+  const NS="http://www.w3.org/2000/svg";
+  const mk=(n,at)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);return e;};
+  const plano=h=>h.replace(/&lt;/g,"<");
+  function eje(){
+    const svg=$("#r1l2-eje");svg.textContent="";
+    const x0=26,x1=614,a0=2006,a1=2027;
+    const X=a=>x0+(a-a0)/(a1-a0)*(x1-x0);
+    svg.appendChild(mk("line",{x1:x0,y1:48,x2:x1,y2:48}));
+    svg.appendChild(mk("line",{x1:x0,y1:104,x2:x1,y2:104}));
+    const tv=mk("text",{x:x0,y:16});tv.textContent="Versiones y hitos del lenguaje";svg.appendChild(tv);
+    const tp=mk("text",{x:x0,y:132});tp.textContent="Adopción";svg.appendChild(tp);
+    [2006,2011,2016,2021,2026].forEach(a=>{const t=mk("text",{x:X(a),y:76,"text-anchor":"middle"});t.textContent=a;svg.appendChild(t);});
+    svg.appendChild(mk("line",{x1:X(2026.95),y1:30,x2:X(2026.95),y2:120,class:"r1l2-hoy"}));
+    const lh=mk("text",{x:X(2026.95)-4,y:142,"text-anchor":"end",class:"r1l2-lh"});lh.textContent="hoy: dic. 2026";svg.appendChild(lh);
+    HITOS.forEach((h,i)=>{
+      const esV=h.k==="v",y=esV?48:104;
+      const g=mk("g",{class:(esV?"r1l2-v":"r1l2-p")+(i===actual?" r1l2-sel":"")});
+      g.addEventListener("click",()=>{actual=i;pintar();});
+      if(i===actual)g.appendChild(mk("line",{x1:X(h.anio),y1:esV?20:104,x2:X(h.anio),y2:esV?48:132,class:"r1l2-x"}));
+      g.appendChild(mk("circle",{cx:X(h.anio),cy:y,r:i===actual?8:5}));
+      if(i===actual){const t=mk("text",{x:Math.min(Math.max(X(h.anio),50),590),y:esV?36:96,"text-anchor":"middle"});t.textContent=plano(h.corto);g.appendChild(t);}
+      svg.appendChild(g);
+    });
+  }
+  function botones(){
+    const c=$("#r1l2-btns");c.textContent="";
+    HITOS.forEach((h,i)=>{const b=document.createElement("button");b.type="button";b.innerHTML=h.corto;if(h.k==="p")b.className="r1l2-ado";
+      b.setAttribute("aria-pressed",i===actual?"true":"false");b.addEventListener("click",()=>{actual=i;pintar();});c.appendChild(b);});
+  }
+  function leyenda(html){const o=$("#r1l2-out");o.textContent="";const s=document.createElement("span");s.innerHTML=html;o.appendChild(s);}
+  const MESES=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+  const ini=Date.UTC(2025,1,20);
+  const fmt=ms=>{const d=new Date(ms);return d.getUTCDate()+" de "+MESES[d.getUTCMonth()]+" de "+d.getUTCFullYear();};
+  function tren(){
+    const dias=+$("#r1l2-fecha").value;
+    const k=Math.floor(dias/42);
+    const v=85+k;
+    const salio=ini+k*42*86400000, sigue=ini+(k+1)*42*86400000, pasa=ini+(k+2)*42*86400000;
+    $("#r1l2-e").textContent="1."+v;$("#r1l2-b").textContent="1."+(v+1);$("#r1l2-n").textContent="1."+(v+2);
+    const hoy=ini+dias*86400000;
+    leyenda("<b>"+fmt(hoy)+":</b> la versión estable es la <b>1."+v+"</b> (salió el "+fmt(salio)+"). La 1."+(v+1)+" está en beta y será estable el "+fmt(sigue)+"; la 1."+(v+2)+" se arma cada noche y será estable el "+fmt(pasa)+". Se cuenta un tren cada 42 días desde la 1.85 (20 de febrero de 2025); las correcciones como la 1.100.1 no cambian el tren.");
+  }
+  function pintar(){
+    const h=HITOS[actual];botones();eje();
+    $("#r1l2-tit").innerHTML=h.nombre+"<small>"+h.fecha+(h.k==="p"?" · adopción":"")+"</small>";
+    $("#r1l2-trajo").innerHTML=h.trajo.map(t=>"<li>"+t+"</li>").join("");
+    $("#r1l2-prev").disabled=actual===0;$("#r1l2-next").disabled=actual===HITOS.length-1;
+    const txt=h.anio<2006.6?"Es el punto de partida de la línea.":"Pasaron unos "+Math.round(h.anio-2006.5)+" años desde el ascensor de 2006.";
+    leyenda("<b>"+h.nombre+" ("+h.fecha+").</b> "+txt+" "+h.donde);
+  }
+  $("#r1l2-prev").addEventListener("click",()=>{if(actual>0){actual--;pintar();}});
+  $("#r1l2-next").addEventListener("click",()=>{if(actual<HITOS.length-1){actual++;pintar();}});
+  $("#r1l2-fecha").addEventListener("input",tren);
+  tren();
+  pintar();
+})();
+</script>
+</body>
+</html>

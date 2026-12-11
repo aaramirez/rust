@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Traits y genéricos · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="traits-y-genericos">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 07 DE 11</span><h1>Traits, genéricos, closures e iteradores</h1><p class="lede">Gonzalo Zambrano ya tiene cada línea del registro convertida en un tipo. Ahora quiere preguntarle cosas al archivo de la noche del incidente: cuántas peticiones tardaron más de un segundo, cuáles terminaron en un error del servidor (los estados de 500 a 599, que se escriben 5xx), cuánto duraron. Podría escribir un bucle distinto para cada pregunta, pero Rust le ofrece otra cosa: describir lo que quiere en una cadena de pasos pequeños y dejar que el compilador la convierta en el mismo código que escribiría a mano. Este capítulo explica las piezas que lo permiten: los traits, que dicen qué sabe hacer un tipo; los genéricos, que escriben una función una sola vez para muchos tipos; los closures, funciones que llevan consigo parte de su entorno, y los iteradores, que los encadenan sin costo extra.</p></header>
+<section><h2>Traits: definir e implementar comportamiento</h2><div class="prose"><p>Hasta aquí, los tipos del analizador de Gonzalo (<code>Nivel</code>, <code>Linea</code>, <code>Evento</code>, <code>Resumen</code>) solo tenían datos y funciones propias. Pero muchas veces importa menos <i>qué es</i> un valor que <i>qué sabe hacer</i>: mostrarse en pantalla, compararse con otro, copiarse. Para eso Rust tiene los traits.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en una <b>licencia</b> de oficio. Una obra necesita «alguien con licencia de electricista»: no le importa si es Marta, Hugo o una cuadrilla de tres; le importa que cada uno pueda hacer las mismas cosas (instalar un tomacorriente, revisar un tablero). La licencia no dice <i>cómo</i> trabaja cada persona, solo <i>qué promete saber hacer</i>. Un trait es esa licencia: una lista de métodos que un tipo promete tener. Cada tipo escribe su propia manera de cumplirla.</p></div><div class="prose"><p>Un <b>trait</b> (<i>trait</i>, rasgo: una lista de métodos que un tipo promete implementar) se declara con la palabra <code>trait</code> y se cumple con <code>impl Trait for Tipo</code>. Este es uno del ejemplo <code>cap07_traits</code>, que describe en una línea cualquier cosa del registro:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">trait Describir {</span>
+<span class="ln">    fn describir(&amp;self) -&gt; String;</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">impl Describir for Nivel {</span>
+<span class="ln">    fn describir(&amp;self) -&gt; String {</span>
+<span class="ln">        format!("nivel {}", self.como_texto())</span>
+<span class="ln">    }</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">impl Describir for Linea&lt;'_&gt; {</span>
+<span class="ln">    fn describir(&amp;self) -&gt; String {</span>
+<span class="ln">        match &amp;self.evento {</span>
+<span class="ln">            Evento::Peticion { metodo, ruta, ms, .. } =&gt; format!("{metodo} {ruta} en {ms} ms"),</span>
+<span class="ln">            Evento::Mensaje(texto) =&gt; format!("mensaje: {texto}"),</span>
+<span class="ln">        }</span>
+<span class="ln">    }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>Nivel</code> y <code>Linea</code> no tienen nada en común, no heredan de una clase base ni comparten campos; solo cumplen el mismo contrato. Si vienes de <b>Java</b> o <b>Python</b>, la diferencia con una clase base es que aquí <b>no hay jerarquía</b>: un tipo puede cumplir tantos traits como quiera y no arrastra datos de nadie. Si vienes de <b>Go</b>, se parece a una interfaz, con una diferencia importante: en Go un tipo cumple una interfaz <i>sin decirlo</i> (por el solo hecho de tener los métodos); en Rust hay que escribir <code>impl Describir for Nivel</code>, y eso deja el contrato a la vista. Y si vienes de <b>Python</b>, es la versión comprobada por el compilador del «tipado de pato»: en lugar de descubrir en ejecución que un objeto no tiene el método, el error aparece al compilar.</p></div><figure class="fig fig-esquema" id="07-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 410" style="min-width:738px" role="img" aria-label="El trait como contrato. Arriba, el trait Describir con un solo método, describir, que recibe &amp;self y devuelve un String. Debajo, tres tipos lo implementan: Nivel, Linea y un tipo nuevo, dibujado con línea punteada, que alguien escribirá mañana. Cada impl apunta hacia el trait. Debajo de cada tipo está lo que devuelve describir: «nivel ERROR» para Nivel, «POST /api/v1/pedidos en 87 ms» para una línea. Una función con T: Describir acepta cualquiera de los tres.">
+<defs>
+<marker id="f07d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f07d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f07d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f07d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start" >EL TRAIT ES UN CONTRATO: LO QUE UN TIPO PROMETE SABER HACER</text>
+<rect x="290" y="44" width="320" height="92" rx="8" class="c-apl"/>
+<text x="450.0" y="78.0" class="t t-b t-mono" text-anchor="middle" >trait Describir</text>
+<text x="450.0" y="94.0" class="t t-s t-mono" text-anchor="middle" >fn describir(&amp;self) -&gt; String;</text>
+<text x="450.0" y="110.0" class="t t-s t-m" text-anchor="middle" >la promesa, sin cuerpo</text>
+<rect x="40" y="214" width="240" height="70" rx="8" class="c-tra"/>
+<text x="160.0" y="245.0" class="t t-b t-mono" text-anchor="middle" >Nivel</text>
+<text x="160.0" y="261.0" class="t t-xs t-m t-mono" text-anchor="middle" >impl Describir for Nivel</text>
+<path d="M160 214L377 136" class="ln" marker-end="url(#f07d1-a)" style="stroke-width:2"/>
+<text x="182" y="180" class="t t-s t-m" text-anchor="start" >impl</text>
+<path d="M160 284V320" class="ln ln-d" marker-end="url(#f07d1-a)"/>
+<rect x="330" y="214" width="240" height="70" rx="8" class="c-tra"/>
+<text x="450.0" y="245.0" class="t t-b t-mono" text-anchor="middle" >Linea&lt;'_&gt;</text>
+<text x="450.0" y="261.0" class="t t-xs t-m t-mono" text-anchor="middle" >impl Describir for Linea&lt;'_&gt;</text>
+<path d="M450 214L450 136" class="ln" marker-end="url(#f07d1-a)" style="stroke-width:2"/>
+<text x="464" y="180" class="t t-s t-m" text-anchor="start" >impl</text>
+<path d="M450 284V320" class="ln ln-d" marker-end="url(#f07d1-a)"/>
+<rect x="620" y="214" width="240" height="70" rx="8" class="caja" stroke-dasharray="5 4"/>
+<text x="740.0" y="245.0" class="t t-b t-mono" text-anchor="middle" >tu tipo nuevo</text>
+<text x="740.0" y="261.0" class="t t-xs t-m t-mono" text-anchor="middle" >impl Describir for TuTipo</text>
+<path d="M740 214L522 136" class="ln" marker-end="url(#f07d1-a)" style="stroke-width:2"/>
+<text x="718" y="180" class="t t-s t-m" text-anchor="end" >impl</text>
+<path d="M740 284V320" class="ln ln-d" marker-end="url(#f07d1-a)"/>
+<rect x="40" y="322" width="240" height="36" rx="8" class="caja"/>
+<text x="160.0" y="344.0" class="t t-s t-mono" text-anchor="middle" >"nivel ERROR"</text>
+<rect x="330" y="322" width="240" height="36" rx="8" class="caja"/>
+<text x="450.0" y="344.0" class="t t-s t-mono" text-anchor="middle" >"POST /api/v1/pedidos en 87 ms"</text>
+<rect x="620" y="322" width="240" height="36" rx="8" class="caja" stroke-dasharray="5 4"/>
+<text x="740.0" y="344.0" class="t t-s t-mono" text-anchor="middle" >lo que tú escribas</text>
+<text x="20" y="302" class="t t-s t-m" text-anchor="start" >describir()</text>
+<rect x="20" y="372" width="860" height="30" rx="8" class="caja"/>
+<text x="450.0" y="391.0" class="t t-s t-m" text-anchor="middle" >Una función con  T: Describir  acepta cualquiera de los tres: no le importa qué es, solo que cumpla el contrato.</text>
+</svg></div><figcaption><b>El trait como contrato.</b> Arriba, el trait <code>Describir</code> con su único método, sin cuerpo: es la promesa. Abajo, tres tipos que la cumplen: <code>Nivel</code>, <code>Linea</code> y un tipo nuevo, punteado, que alguien escribirá mañana; cada flecha es un <code>impl</code>. Debajo de cada uno, lo que devuelve <code>describir()</code>. Una función que pida <code>T: Describir</code> acepta los tres sin saber cuál es cuál.</figcaption></figure><div class="prose"><p>Un trait también puede traer <b>métodos con cuerpo por omisión</b>, que cada tipo hereda si no los reemplaza. Si <code>Describir</code> incluyera <code>fn en_mayusculas(&amp;self) -&gt; String { self.describir().to_uppercase() }</code>, <code>Nivel</code> y <code>Linea</code> lo tendrían gratis. Es la forma de Rust de compartir código sin herencia: se comparte a través del contrato.</p><p>Hay una regla que sorprende al principio, la <b>regla de los huérfanos</b> (<i>orphan rule</i>): solo puedes escribir <code>impl Trait for Tipo</code> si el trait <b>o</b> el tipo son de tu propio crate (el <i>crate</i> es la unidad de compilación; el <a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">capítulo 3</a> la explica). No puedes, por ejemplo, implementar <code>Display</code> (de la biblioteca estándar) para <code>Vec&lt;u8&gt;</code> (también de la estándar). La regla evita que dos bibliotecas distintas escriban implementaciones que choquen y que el programa final no sepa cuál usar.</p></div></section>
+<section><h2>Genéricos y límites de trait</h2><div class="prose"><p>Gonzalo necesita saber cuál fue la petición más lenta, pero también cuál fue el estado HTTP (<i>HyperText Transfer Protocol</i>, el protocolo de la web) mayor, o la hora más tardía. Es la misma lógica («recorrer y quedarse con el mayor») para tipos distintos. Escribirla tres veces sería un desperdicio.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una <b>plantilla de formulario</b> con un espacio marcado «tipo de dato»: el diseño es el mismo, solo se rellena según quien lo use. Los <b>genéricos</b> (<i>generics</i>) son eso: una función o un tipo escritos una sola vez con un nombre provisional, <code>T</code>, que se reemplaza por un tipo concreto en cada uso.</p></div><div class="prose"><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn mayor&lt;T: PartialOrd + Copy&gt;(valores: &amp;[T]) -&gt; Option&lt;T&gt; {</span>
+<span class="ln">    let mut iter = valores.iter().copied();</span>
+<span class="ln">    let mut mejor = iter.next()?;</span>
+<span class="ln">    for v in iter {</span>
+<span class="ln">        if v &gt; mejor {</span>
+<span class="ln">            mejor = v;</span>
+<span class="ln">        }</span>
+<span class="ln">    }</span>
+<span class="ln">    Some(mejor)</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>PartialOrd</code> (<i>partial order</i>, orden parcial) es el trait de los valores que se pueden <b>comparar</b> con <code>&lt;</code> y <code>&gt;</code>, y <code>Copy</code> el de los que se copian sin más, como un entero. <code>&lt;T&gt;</code> declara el nombre provisional. Lo que sigue a los dos puntos, <code>PartialOrd + Copy</code>, es un <b>límite de trait</b> (<i>trait bound</i>): dice qué debe saber hacer cualquier <code>T</code> que se use aquí. Sin límite, el compilador no deja ni comparar: dentro de <code>mayor</code> no sabe nada de <code>T</code>, así que <code>v &gt; mejor</code> es un error. Si le quitas <code>PartialOrd</code> en la práctica de este capítulo, lo dice así:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0369]: binary operation `&gt;` cannot be applied to type `T`</span>
+<span class="ln"> --&gt; h.rs:5:14</span>
+<span class="ln">  |</span>
+<span class="ln">5 |         if v &gt; mejor {</span>
+<span class="ln">  |            - ^ ----- T</span>
+<span class="ln">  |            |</span>
+<span class="ln">  |            T</span>
+<span class="ln">  |</span>
+<span class="ln">help: consider further restricting type parameter `T` with trait `PartialOrd`</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Es la misma idea del capítulo 1: el error aparece al compilar, no cuando la función ya está en producción, y el mensaje trae la corrección. Con los límites puestos, <code>mayor(&amp;[41, 87, 23])</code> da <code>Some(87)</code>, <code>mayor(&amp;[0.5, 2.25])</code> da <code>Some(2.25)</code> y <code>mayor::&lt;u32&gt;(&amp;[])</code> da <code>None</code>: la misma función, tres tipos, y el compilador comprobó cada uno.</p><p>Cuando los límites crecen, se pueden escribir aparte con <code>where</code>, que queda más legible:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn mostrar&lt;T&gt;(cosa: &amp;T)</span>
+<span class="ln">where</span>
+<span class="ln">    T: Describir,</span>
+<span class="ln">{ /* … */ }</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y para el caso más simple hay una abreviatura: <code>fn mostrar(cosa: &amp;impl Describir)</code> significa lo mismo que <code>fn mostrar&lt;T: Describir&gt;(cosa: &amp;T)</code>. Los genéricos también valen para tipos: <code>Option&lt;T&gt;</code> y <code>Vec&lt;T&gt;</code>, que ya usas, son tipos genéricos. Cómo la inferencia de tipos de Rust descubre el <code>T</code> sin que lo escribas, y los demás sabores de polimorfismo, están en <a href="https://aaramirez.github.io/lenguajes-de-programacion/10-polimorfismo-e-inferencia.html" target="_blank" rel="noopener">Lenguajes de programación, capítulo 10</a>.</p></div></section>
+<section><h2>Despacho estático (monomorfización) y dinámico (<code>dyn Trait</code>)</h2><div class="prose"><p>Aquí está lo que hace especial a Rust: cómo se ejecuta <code>mayor</code> para tres tipos distintos sin pagar nada extra. Hay dos maneras de llamar a un método de un trait.</p></div><div class="analogia"><b>Imagínalo así</b><p>Imagina una imprenta que recibe pedidos de un formulario. Una forma: <b>imprimir una copia especial para cada cliente</b>, ya con sus campos rellenos; cada cliente recibe su hoja, sin preguntas. Otra: <b>imprimir una sola hoja general</b> y, cada vez que alguien la usa, preguntarle en la ventanilla «¿usted qué tipo es?» para saber qué casilla corresponde. La primera es más rápida de usar y gasta más papel. La segunda gasta menos papel y cada uso cuesta una pregunta. Rust ofrece las dos.</p></div><div class="prose"><p><b>Despacho estático</b> (<i>static dispatch</i>): con un genérico, el compilador escribe <b>una copia de la función para cada tipo con que se usa</b>. Ese proceso se llama <b>monomorfización</b> (<i>monomorphization</i>, «hacerla de una sola forma»). Lo comprobamos con el compilador: si llamas a <code>mayor</code> con <code>u32</code>, con <code>f64</code> y con <code>char</code>, el ensamblador (<i>assembly</i>, el código de máquina escrito en texto legible) contiene tres funciones, <code>mayor::&lt;u32&gt;</code>, <code>mayor::&lt;f64&gt;</code> y <code>mayor::&lt;char&gt;</code>, cada una optimizada para su tipo y con la llamada directa a la comparación que corresponde. Eso significa que un genérico en Rust <b>no cuesta nada en ejecución</b> frente a escribir cada versión a mano; lo que cuesta es compilar más y un ejecutable algo más grande.</p><p><b>Despacho dinámico</b> (<i>dynamic dispatch</i>): con <code>&amp;dyn Describir</code> (en inglés <i>trait object</i>, «objeto de trait»), la función existe <b>una sola vez</b>. El valor se pasa como <b>dos punteros</b> (un «puntero gordo»): uno al dato y otro a una <b>tabla virtual</b> o <i>vtable</i> (<i>virtual table</i>), una tabla del tipo concreto con la dirección de cada método del trait, el tamaño y la forma de liberarlo. Al llamar a <code>describir</code>, el programa mira la tabla y salta al método correcto. Es lo que hacen las interfaces de Java y los métodos virtuales de C++.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn mostrar_estatico&lt;T: Describir&gt;(cosa: &amp;T) {</span>
+<span class="ln">    println!("  estático: {}", cosa.describir());</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">fn mostrar_dinamico(cosa: &amp;dyn Describir) {</span>
+<span class="ln">    println!("  dinámico: {}", cosa.describir());</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">let cosas: Vec&lt;Box&lt;dyn Describir + '_&gt;&gt; = vec![Box::new(Nivel::Aviso), Box::new(lineas[3].clone())];</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La última línea es lo que <b>solo</b> permite el despacho dinámico: una lista que mezcla tipos distintos (un <code>Nivel</code> y una <code>Linea</code>), cada uno dentro de un <code>Box</code> (el puntero a montículo del <a href="https://aaramirez.github.io/rust/05-prestamos-y-lifetimes.html" target="_blank" rel="noopener">capítulo 5</a>). Con genéricos, <code>Vec&lt;T&gt;</code> guarda un solo tipo <code>T</code>.</p></div><figure class="fig fig-comparacion" id="07-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 480" style="min-width:738px" role="img" aria-label="Despacho estático frente a dinámico. A la izquierda, estático: la función genérica mostrar_estatico se llama con un Nivel y con una Linea, y el compilador escribe una copia para cada tipo, mostrar_estatico::&lt;Nivel&gt; y mostrar_estatico::&lt;Linea&gt;; cada llamada es directa. A la derecha, dinámico: una sola función mostrar_dinamico recibe una referencia dyn Describir, que son dos punteros: uno al dato y otro a la vtable, la tabla de métodos del tipo concreto, con drop, tamaño, alineación y describir. La llamada pasa por la tabla. Abajo, la comparación: estático es más rápido y deja un binario más grande; dinámico guarda una sola copia y permite mezclar tipos distintos en una lista.">
+<defs>
+<marker id="f07d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f07d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f07d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f07d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<path d="M450 20V400" class="ln ln-d"/>
+<text x="20" y="24" class="t t-xs t-m" text-anchor="start" >ESTÁTICO: fn mostrar&lt;T: Describir&gt;</text>
+<text x="470" y="24" class="t t-xs t-m" text-anchor="start" >DINÁMICO: fn mostrar(x: &amp;dyn Describir)</text>
+<rect x="20" y="40" width="410" height="52" rx="8" class="caja"/>
+<text x="225.0" y="62.0" class="t t-s t-mono" text-anchor="middle" >mostrar_estatico(&amp;nivel);</text>
+<text x="225.0" y="78.0" class="t t-s t-mono" text-anchor="middle" >mostrar_estatico(&amp;linea);</text>
+<path d="M120 92L120 150" class="ln" marker-end="url(#f07d2-a)" style="stroke-width:2"/>
+<path d="M330 92L330 150" class="ln" marker-end="url(#f07d2-a)" style="stroke-width:2"/>
+<rect x="20" y="152" width="195" height="76" rx="8" class="c-tra"/>
+<text x="117.5" y="178.0" class="t t-s t-mono t-b" text-anchor="middle" >mostrar_estatico::&lt;Nivel&gt;</text>
+<text x="117.5" y="194.0" class="t t-s" text-anchor="middle" >copia 1</text>
+<text x="117.5" y="210.0" class="t t-xs t-m" text-anchor="middle" >llama a Nivel::describir</text>
+<rect x="235" y="152" width="195" height="76" rx="8" class="c-tra"/>
+<text x="332.5" y="178.0" class="t t-s t-mono t-b" text-anchor="middle" >mostrar_estatico::&lt;Linea&gt;</text>
+<text x="332.5" y="194.0" class="t t-s" text-anchor="middle" >copia 2</text>
+<text x="332.5" y="210.0" class="t t-xs t-m" text-anchor="middle" >llama a Linea::describir</text>
+<rect x="20" y="246" width="410" height="86" rx="8" class="caja"/>
+<text x="225.0" y="277.0" class="t t-s" text-anchor="middle" >El compilador escribe una copia por tipo:</text>
+<text x="225.0" y="293.0" class="t t-s" text-anchor="middle" >monomorfización. La llamada es directa y</text>
+<text x="225.0" y="309.0" class="t t-s" text-anchor="middle" >puede incrustarse (inline). Costo: más código.</text>
+<rect x="470" y="40" width="410" height="52" rx="8" class="caja"/>
+<text x="675.0" y="62.0" class="t t-s t-mono" text-anchor="middle" >mostrar_dinamico(&amp;nivel);</text>
+<text x="675.0" y="78.0" class="t t-s t-mono" text-anchor="middle" >mostrar_dinamico(&amp;linea);</text>
+<path d="M575 92L575 150" class="ln" marker-end="url(#f07d2-a)" style="stroke-width:2"/>
+<rect x="470" y="152" width="200" height="76" rx="8" class="c-red"/>
+<text x="570.0" y="178.0" class="t t-s t-mono t-b" text-anchor="middle" >mostrar_dinamico</text>
+<text x="570.0" y="194.0" class="t t-s" text-anchor="middle" >una sola copia</text>
+<text x="570.0" y="210.0" class="t t-xs t-m" text-anchor="middle" >mira la tabla y salta</text>
+<text x="690" y="146" class="t t-s t-m" text-anchor="start" >&amp;dyn Describir = dos punteros</text>
+<rect x="690" y="152" width="90" height="40" rx="8" class="caja"/>
+<text x="735.0" y="168.0" class="t t-xs" text-anchor="middle" >puntero</text>
+<text x="735.0" y="184.0" class="t t-xs" text-anchor="middle" >al dato</text>
+<rect x="780" y="152" width="100" height="40" rx="8" class="caja"/>
+<text x="830.0" y="168.0" class="t t-xs" text-anchor="middle" >puntero a</text>
+<text x="830.0" y="184.0" class="t t-xs" text-anchor="middle" >la vtable</text>
+<path d="M830 192V232" class="ln" marker-end="url(#f07d2-a)"/>
+<rect x="690" y="234" width="190" height="98" rx="8" class="c-enl"/>
+<text x="785.0" y="258.5" class="t t-s t-mono t-b" text-anchor="middle" >vtable de Nivel</text>
+<text x="785.0" y="277.5" class="t t-s t-mono" text-anchor="middle" >drop</text>
+<text x="785.0" y="296.5" class="t t-s t-mono" text-anchor="middle" >tamaño y alineación</text>
+<text x="785.0" y="315.5" class="t t-s t-mono" text-anchor="middle" >describir → Nivel</text>
+<path d="M670 190L690 190" class="ln ln-d" marker-end="url(#f07d2-a)"/>
+<rect x="470" y="246" width="200" height="86" rx="8" class="caja"/>
+<text x="570.0" y="277.0" class="t t-s" text-anchor="middle" >Una función, una tabla</text>
+<text x="570.0" y="293.0" class="t t-s" text-anchor="middle" >por tipo: la llamada</text>
+<text x="570.0" y="309.0" class="t t-s" text-anchor="middle" >se decide al ejecutar.</text>
+<rect x="20" y="356" width="860" height="100" rx="8" class="caja"/>
+<text x="40" y="382" class="t t-s" text-anchor="start" >Estático (genéricos): más rápido, el compilador conoce el tipo; el binario crece con cada tipo distinto.</text>
+<text x="40" y="408" class="t t-s" text-anchor="start" >Dinámico (dyn): una sola copia de la función, y una lista puede mezclar tipos distintos; cuesta un salto por la tabla.</text>
+<text x="40" y="434" class="t t-s t-m" text-anchor="start" >Regla práctica: genéricos por omisión; dyn cuando de verdad necesitas tipos distintos juntos o menos código.</text>
+</svg></div><figcaption><b>Estático frente a dinámico.</b> A la izquierda, con genéricos, el compilador escribe una copia de la función por cada tipo y cada llamada va directa. A la derecha, con <code>dyn</code>, hay una sola función y el valor viaja como dos punteros: uno al dato y otro a la vtable, que lista los métodos del tipo concreto. Abajo, cuándo conviene cada uno.</figcaption></figure><div class="prose"><p>¿Cuál usar? Genéricos por omisión: son más rápidos y el compilador puede incrustar (<i>inline</i>) las llamadas. <code>dyn</code> cuando necesitas <b>tipos distintos en la misma colección</b>, o cuando quieres reducir el tamaño del código (cada copia monomorfizada ocupa espacio). No todos los traits admiten <code>dyn</code>: <code>Clone</code>, por ejemplo, no, porque exige <code>Self: Sized</code>; el compilador lo dice con claridad (código <code>E0038</code>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0038]: the trait `Clone` is not dyn compatible</span>
+<span class="ln"> --&gt; f.rs:6:24</span>
+<span class="ln">  |</span>
+<span class="ln">6 |     let x: Vec&lt;Box&lt;dyn Clone&gt;&gt; = Vec::new();</span>
+<span class="ln">  |                        ^^^^^ `Clone` is not dyn compatible</span>
+<span class="ln">  |</span>
+<span class="ln">  = note: the trait is not dyn compatible because it requires `Self: Sized`</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El nombre del concepto fue «seguridad de objeto» (<i>object safety</i>); desde hace poco, la documentación y los mensajes dicen «compatible con <code>dyn</code>» (<i>dyn compatible</i>). Si encuentras ambos nombres, es lo mismo.</p></div><div class="lab" id="07-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Monomorfización: una función genérica y las copias que genera el compilador para cada tipo</h3></div><p class="hint">Marca con qué tipos llamas a <code>mayor&lt;T&gt;</code> y elige el despacho (estático o <code>dyn</code>). Mira cuántas copias de la función aparecen en el programa compilado, cuál es la llamada de cada una y qué cambia con <code>dyn</code>: una sola copia y una tabla. Es una simulación del reparto; los nombres de las copias son los que muestra el ensamblador real (<code>example::mayor::&lt;u32&gt;</code>, <code>&lt;f64&gt;</code> y <code>&lt;char&gt;</code>).</p><style>
+[id="07-lab-1"] .r7l1-modo{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+[id="07-lab-1"] .r7l1-tipos{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
+[id="07-lab-1"] .r7l1-tipos label,[id="07-lab-1"] .r7l1-opt{font:600 .8rem var(--f-mono);border:1px solid var(--line);border-radius:999px;background:var(--card);padding:5px 12px;cursor:pointer;display:inline-flex;gap:6px;align-items:center;color:var(--ink)}
+[id="07-lab-1"] .r7l1-tipos label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+[id="07-lab-1"] .r7l1-cod{font:500 .78rem/1.5 var(--f-mono);border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:8px 12px;margin:0 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+[id="07-lab-1"] .r7l1-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px}
+[id="07-lab-1"] .r7l1-col h4{margin:0 0 6px;font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+[id="07-lab-1"] .r7l1-tarj{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;margin-bottom:8px;font:500 .78rem/1.45 var(--f-mono);overflow-wrap:anywhere;color:var(--ink)}
+[id="07-lab-1"] .r7l1-tarj b{display:block;font-weight:700;color:var(--accent)}
+[id="07-lab-1"] .r7l1-tarj small{display:block;font:500 .72rem var(--f-display);color:var(--muted)}
+[id="07-lab-1"] .r7l1-ok{border-color:var(--good)}
+[id="07-lab-1"] .r7l1-mal{border-color:var(--warm);background:var(--paper)}
+[id="07-lab-1"] .r7l1-mal b{color:var(--warm)}
+[id="07-lab-1"] .r7l1-vt{border-style:dashed}
+[id="07-lab-1"] .r7l1-vacia{font:500 .8rem var(--f-display);color:var(--muted);padding:6px 2px}
+[id="07-lab-1"] .readout.texto{display:block;line-height:1.55}
+@media (max-width:560px){[id="07-lab-1"] .r7l1-cols{grid-template-columns:1fr}}
+</style>
+<div class="opciones">
+  <label>Función
+    <select id="r7l1-fn" aria-label="Función que se llama">
+      <option value="gen" selected>Genérica: mayor&lt;T&gt;</option>
+      <option value="dyn">Dinámica: &amp;dyn Describir</option>
+    </select></label>
+</div>
+<div class="r7l1-tipos" id="r7l1-tipos" role="group" aria-label="Tipos con los que se llama la función"></div>
+<div class="btns">
+  <label class="r7l1-opt" id="r7l1-optw"><input type="checkbox" id="r7l1-o"> compilar con optimización (-C opt-level=3)</label>
+</div>
+<pre class="r7l1-cod" id="r7l1-cod" aria-label="Código de las llamadas"></pre>
+<div class="r7l1-cols">
+  <div class="r7l1-col"><h4>Lo que el compilador recibe</h4><div id="r7l1-izq"></div></div>
+  <div class="r7l1-col"><h4>Lo que el compilador genera</h4><div id="r7l1-der"></div></div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r7l1-out"></span></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un trait, un genérico y un <code>dyn</code> sobre el registro</h3></div><p>Necesitas Rust 1.85 o más nuevo y el proyecto <code>analizador-rs</code> (si no lo tienes, <a href="https://aaramirez.github.io/rust/analizador-rs.zip" target="_blank" rel="noopener">analizador-rs.zip</a>; el <a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">capítulo 3</a> explica cómo instalar Rust). Desde la raíz del proyecto:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap07_traits</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre el ejemplo y compara las líneas «estático» y «dinámico»: dan lo mismo.</span></li><li><span>Abre <code>examples/cap07_traits.rs</code>, borra <code>+ Copy</code> del límite de <code>mayor</code> y corre <code>cargo build --example cap07_traits</code>. Lee el error completo: ¿qué te sugiere el compilador?</span></li><li><span>Deshaz el cambio. Ahora borra <code>PartialOrd + </code> y vuelve a compilar. Compara los dos mensajes.</span></li></ol><p><b>Qué observar:</b> sin <code>Copy</code>, el compilador se queja de <code>.copied()</code> (el error <code>E0277</code>, «the trait bound <code>T: Copy</code> is not satisfied»); sin <code>PartialOrd</code>, se queja de la comparación (<code>E0369</code>, «binary operation <code>&gt;</code> cannot be applied to type <code>T</code>»). Los dos errores ocurren <b>dentro</b> de <code>mayor</code>, no donde la llamas: el compilador comprueba la función genérica una vez, contra sus límites, y no espera a ver con qué tipos se usa. Los nombres exactos y las líneas pueden variar un poco con la versión del compilador.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Mira las copias de un genérico en Compiler Explorer</h3></div><p>Abre <a href="https://godbolt.org/" target="_blank" rel="noopener">godbolt.org</a>, pon el lenguaje en <b>Rust</b> y pega este código en el panel izquierdo. Las funciones son <code>pub</code> porque la página compila una biblioteca y descarta lo que nadie usa.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">fn mayor&lt;T: PartialOrd + Copy&gt;(valores: &amp;[T]) -&gt; Option&lt;T&gt; {</span>
+<span class="ln">    let mut iter = valores.iter().copied();</span>
+<span class="ln">    let mut mejor = iter.next()?;</span>
+<span class="ln">    for v in iter {</span>
+<span class="ln">        if v &gt; mejor {</span>
+<span class="ln">            mejor = v;</span>
+<span class="ln">        }</span>
+<span class="ln">    }</span>
+<span class="ln">    Some(mejor)</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">pub fn de_enteros(v: &amp;[u32]) -&gt; Option&lt;u32&gt; {</span>
+<span class="ln">    mayor(v)</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">pub fn de_decimales(v: &amp;[f64]) -&gt; Option&lt;f64&gt; {</span>
+<span class="ln">    mayor(v)</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">pub fn de_letras(v: &amp;[char]) -&gt; Option&lt;char&gt; {</span>
+<span class="ln">    mayor(v)</span>
+<span class="ln">}</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 22 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps"><li><span>Mira el panel derecho, el ensamblador. Busca las etiquetas que terminan en <code>:</code>.</span></li><li><span>En el cuadro de opciones del compilador escribe <code>-C opt-level=3</code> y observa qué pasa con <code>mayor</code>.</span></li></ol><p><b>Qué observar:</b> sin opciones aparecen tres bloques con nombres <code>example::mayor::&lt;u32&gt;</code>, <code>example::mayor::&lt;f64&gt;</code> y <code>example::mayor::&lt;char&gt;</code>: una copia por tipo, la monomorfización a la vista (con un compilador distinto el formato del nombre puede variar, pero siguen siendo tres). Con <code>-C opt-level=3</code> esas etiquetas desaparecen: el compilador <b>incrustó</b> <code>mayor</code> dentro de cada función pública y ya no queda una copia aparte. Es el motivo por el que el despacho estático es tan rápido: la llamada ni siquiera existe.</p></div></section>
+<section><h2>Traits de la biblioteca estándar: <code>Display</code>, <code>Debug</code>, <code>From</code>, <code>Iterator</code></h2><div class="prose"><p>Buena parte del lenguaje está escrita con traits de la biblioteca estándar. Cuando un valor se imprime con <code>{}</code>, se compara con <code>==</code> o se recorre con <code>for</code>, hay un trait detrás.</p><ul><li><b><code>Display</code></b> (<i>Display</i>, mostrar): cómo se ve el tipo ante un usuario. Habilita <code>println!("{}", x)</code> y, de regalo, <code>x.to_string()</code>. El analizador lo implementa para <code>Nivel</code>, <code>ErrorDeLinea</code> y <code>Resumen</code>; la salida del resumen que ves al correr <code>analizar</code> viene de ahí.</li><li><b><code>Debug</code></b> (<i>Debug</i>, depurar): cómo se ve ante un programador, con <code>{:?}</code> y <code>{:#?}</code> (este último, en varias líneas). Lo usan también <code>assert_eq!</code> y los mensajes de pánico.</li><li><b><code>From&lt;T&gt;</code></b> (<i>From</i>, «a partir de»): construir un tipo desde otro. Quien implementa <code>From&lt;T&gt;</code> para <code>U</code> obtiene <code>T::into()</code> gratis, y es lo que usa el operador <code>?</code> para convertir errores (el próximo capítulo).</li><li><b><code>Iterator</code></b> (<i>Iterator</i>, iterador): una secuencia de valores que se pide de uno en uno. Se verá en la última sección.</li></ul><p>Estos dos son del analizador en <code>cap07_traits</code>: la <b>familia</b> de un estado HTTP (el capítulo 6 ya modeló los estados), con <code>From&lt;u16&gt;</code> y <code>Display</code> escritos a mano:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">impl From&lt;u16&gt; for Clase {</span>
+<span class="ln">    fn from(estado: u16) -&gt; Clase {</span>
+<span class="ln">        match estado {</span>
+<span class="ln">            200..=299 =&gt; Clase::Exito,</span>
+<span class="ln">            300..=399 =&gt; Clase::Redireccion,</span>
+<span class="ln">            400..=499 =&gt; Clase::ErrorCliente,</span>
+<span class="ln">            500..=599 =&gt; Clase::ErrorServidor,</span>
+<span class="ln">            _ =&gt; Clase::Otra,</span>
+<span class="ln">        }</span>
+<span class="ln">    }</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">impl fmt::Display for Clase { /* "2xx", "3xx", "4xx", "5xx" u "otra" */ }</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con eso, <code>Clase::from(503)</code> y <code>503.into()</code> valen lo mismo, y <code>clase.to_string()</code> da <code>"5xx"</code>. Un <code>println!("{}", x)</code> sobre un tipo que no implementa <code>Display</code> no compila, y el mensaje dice, en efecto, «<code>Peticion</code> doesn't implement <code>std::fmt::Display</code>», con la sugerencia de probar <code>{:?}</code>.</p></div><figure class="fig fig-comparacion" id="07-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:738px" role="img" aria-label="Cinco traits de la biblioteca estándar y lo que cada uno habilita. Display: mostrar al usuario con {} y to_string; lo usan Resumen, ErrorDeLinea y Nivel. Debug: mostrar al programador con {:?} y assert_eq; se genera con derive. From: construir un tipo desde otro con from, into y el operador ?; Clase::from(503). Iterator: producir una secuencia con next; habilita for, map, filter y sum; text.lines(). Clone, PartialEq y Default: copiar, comparar y valor inicial; se generan con derive, y Resumen::default() las usa.">
+<defs>
+<marker id="f07d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f07d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f07d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f07d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="20" y="16" width="130" height="34" rx="8" class="c-apl"/>
+<text x="85.0" y="37.0" class="t t-b" text-anchor="middle" >Trait</text>
+<rect x="160" y="16" width="250" height="34" rx="8" class="c-apl"/>
+<text x="285.0" y="37.0" class="t t-b" text-anchor="middle" >Qué promete</text>
+<rect x="420" y="16" width="250" height="34" rx="8" class="c-apl"/>
+<text x="545.0" y="37.0" class="t t-b" text-anchor="middle" >Lo que habilita</text>
+<rect x="680" y="16" width="200" height="34" rx="8" class="c-apl"/>
+<text x="780.0" y="37.0" class="t t-b" text-anchor="middle" >En el analizador</text>
+<rect x="20" y="60" width="130" height="56" rx="8" class="caja"/>
+<text x="85.0" y="92.0" class="t t-s t-mono t-b" text-anchor="middle" >Display</text>
+<rect x="160" y="60" width="250" height="56" rx="8" class="caja"/>
+<text x="285.0" y="92.0" class="t t-s" text-anchor="middle" >mostrar a un usuario: fmt(&amp;self, f)</text>
+<rect x="420" y="60" width="250" height="56" rx="8" class="caja"/>
+<text x="545.0" y="92.0" class="t t-s t-mono" text-anchor="middle" >println!("{}"), to_string()</text>
+<rect x="680" y="60" width="200" height="56" rx="8" class="caja"/>
+<text x="780.0" y="92.0" class="t t-s t-m" text-anchor="middle" >Resumen, Nivel, ErrorDeLinea</text>
+<rect x="20" y="128" width="130" height="56" rx="8" class="caja"/>
+<text x="85.0" y="160.0" class="t t-s t-mono t-b" text-anchor="middle" >Debug</text>
+<rect x="160" y="128" width="250" height="56" rx="8" class="caja"/>
+<text x="285.0" y="160.0" class="t t-s" text-anchor="middle" >mostrar a un programador</text>
+<rect x="420" y="128" width="250" height="56" rx="8" class="caja"/>
+<text x="545.0" y="160.0" class="t t-s t-mono" text-anchor="middle" >{:?}, {:#?}, assert_eq!</text>
+<rect x="680" y="128" width="200" height="56" rx="8" class="caja"/>
+<text x="780.0" y="160.0" class="t t-s t-m" text-anchor="middle" >#[derive(Debug)] en todo</text>
+<rect x="20" y="196" width="130" height="56" rx="8" class="caja"/>
+<text x="85.0" y="228.0" class="t t-s t-mono t-b" text-anchor="middle" >From&lt;T&gt;</text>
+<rect x="160" y="196" width="250" height="56" rx="8" class="caja"/>
+<text x="285.0" y="228.0" class="t t-s" text-anchor="middle" >construir un tipo desde otro</text>
+<rect x="420" y="196" width="250" height="56" rx="8" class="caja"/>
+<text x="545.0" y="228.0" class="t t-s t-mono" text-anchor="middle" >from(), into() y el operador ?</text>
+<rect x="680" y="196" width="200" height="56" rx="8" class="caja"/>
+<text x="780.0" y="228.0" class="t t-s t-m" text-anchor="middle" >Clase::from(503)</text>
+<rect x="20" y="264" width="130" height="56" rx="8" class="caja"/>
+<text x="85.0" y="296.0" class="t t-s t-mono t-b" text-anchor="middle" >Iterator</text>
+<rect x="160" y="264" width="250" height="56" rx="8" class="caja"/>
+<text x="285.0" y="296.0" class="t t-s" text-anchor="middle" >una secuencia: next() -&gt; Option</text>
+<rect x="420" y="264" width="250" height="56" rx="8" class="caja"/>
+<text x="545.0" y="296.0" class="t t-s t-mono" text-anchor="middle" >for, map, filter, sum, collect</text>
+<rect x="680" y="264" width="200" height="56" rx="8" class="caja"/>
+<text x="780.0" y="296.0" class="t t-s t-m" text-anchor="middle" >texto.lines()</text>
+<rect x="20" y="332" width="130" height="56" rx="8" class="caja"/>
+<text x="85.0" y="355.5" class="t t-s t-mono t-b" text-anchor="middle" >Clone, PartialEq,</text>
+<text x="85.0" y="372.5" class="t t-s t-mono t-b" text-anchor="middle" >Default</text>
+<rect x="160" y="332" width="250" height="56" rx="8" class="caja"/>
+<text x="285.0" y="364.0" class="t t-s" text-anchor="middle" >copiar, comparar, valor inicial</text>
+<rect x="420" y="332" width="250" height="56" rx="8" class="caja"/>
+<text x="545.0" y="364.0" class="t t-s t-mono" text-anchor="middle" >.clone(), ==, ::default()</text>
+<rect x="680" y="332" width="200" height="56" rx="8" class="caja"/>
+<text x="780.0" y="364.0" class="t t-s t-m" text-anchor="middle" >Resumen::default()</text>
+<text x="450" y="408" class="t t-s t-m" text-anchor="middle" >Casi todos se pueden generar con #[derive(...)]; los demás se escriben con impl.</text>
+</svg></div><figcaption><b>Cinco traits de la biblioteca estándar.</b> Cada fila dice qué promete el trait, qué sintaxis o método habilita y dónde aparece en el analizador. <code>Display</code> y <code>Debug</code> muestran; <code>From</code> convierte (y alimenta el operador <code>?</code>); <code>Iterator</code> produce secuencias; <code>Clone</code>, <code>PartialEq</code> y <code>Default</code> copian, comparan y dan un valor inicial.</figcaption></figure><div class="prose"><p>Cómo se compara con otros lenguajes: <code>Display</code> es el <code>__str__</code> de Python y el <code>toString()</code> de Java; <code>Debug</code> es más parecido a <code>__repr__</code>; y <code>From</code> no tiene equivalente directo en ellos: es una conversión <b>explícita, tipada y comprobada</b>, lo contrario de las conversiones implícitas de JavaScript.</p></div></section>
+<section><h2><code>derive</code>: implementaciones generadas</h2><div class="prose"><p>La mayoría de los traits de la lista anterior tienen una implementación obvia: comparar un <code>Nivel</code> con otro es comparar sus variantes, copiar una <code>Linea</code> es copiar cada campo. Escribirlas a mano sería ruido. Para eso existe <code>derive</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">#[derive(Debug, Clone, Copy, PartialEq, Eq)]</span>
+<span class="ln">enum Clase {</span>
+<span class="ln">    Exito,</span>
+<span class="ln">    Redireccion,</span>
+<span class="ln">    ErrorCliente,</span>
+<span class="ln">    ErrorServidor,</span>
+<span class="ln">    Otra,</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La línea <code>#[derive(...)]</code> le pide al compilador que <b>escriba por ti</b> la implementación de cada trait nombrado. Los que se pueden derivar en la biblioteca estándar son <code>Debug</code>, <code>Clone</code>, <code>Copy</code>, <code>PartialEq</code>, <code>Eq</code>, <code>PartialOrd</code>, <code>Ord</code>, <code>Hash</code> y <code>Default</code>. Con <code>Debug</code>, <code>println!("{clases:?}")</code> imprime <code>[Exito, Exito, ErrorCliente, ErrorServidor]</code>. Con <code>PartialEq</code>, <code>c == Clase::ErrorServidor</code> compila. Y <code>Resumen</code> del analizador usa <code>Default</code> para empezar con todos los contadores en cero: <code>Resumen::default()</code>.</p><p><code>derive</code> solo funciona si <b>todos los campos</b> ya cumplen ese trait (un <code>struct</code> con un campo que no es <code>Clone</code> no puede derivar <code>Clone</code>), y escribe la implementación más obvia. Si necesitas otra (por ejemplo, comparar solo por un campo), escribes el <code>impl</code> a mano. Por dentro, <code>derive</code> es una <b>macro procedural</b> (el <a href="https://aaramirez.github.io/rust/11-unsafe-y-ffi.html" target="_blank" rel="noopener">capítulo 11</a> explica qué es una macro); no hace falta saberlo para usarla.</p></div></section>
+<section><h2>Closures y sus tres traits: <code>Fn</code>, <code>FnMut</code> y <code>FnOnce</code></h2><div class="prose"><p>Los iteradores de la última sección se programan con pequeñas funciones que se pasan como argumento: «filtra con esto», «transforma con aquello». Eso se escribe con closures.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una <b>nota de receta que además lleva anotados algunos ingredientes de tu cocina</b>: «échale la cantidad de sal que dejé en el frasco azul». La nota por sí sola no dice cuánta sal; la receta lleva, escondida, una referencia a <i>tu</i> frasco. Un closure es una función con esa mochila: <b>recuerda las variables del lugar donde se escribió</b>.</p></div><div class="prose"><p>Un <b>closure</b> (<i>closure</i>, función anónima que captura su entorno) se escribe con barras verticales para los parámetros:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let umbral = 1000;</span>
+<span class="ln">let es_lenta = |ms: u32| ms &gt; umbral;</span>
+<span class="ln">let lentas = peticiones.iter().filter(|(_, ms)| es_lenta(*ms)).count();</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>es_lenta</code> usa <code>umbral</code> sin recibirlo como parámetro: lo <b>captura</b> del lugar donde nació. Una función normal (<code>fn</code>) no puede hacerlo. En JavaScript es la misma idea de una función flecha que lee variables de afuera; en Python, una <code>lambda</code> o una función anidada; las diferencias de fondo entre lenguajes están en <a href="https://aaramirez.github.io/lenguajes-de-programacion/05-funciones-y-clausuras.html" target="_blank" rel="noopener">Lenguajes de programación, capítulo 5</a>.</p><p>Lo propio de Rust es que el compilador <b>comprueba qué hace el closure con lo que captura</b>, y según eso le asigna uno de tres traits:</p><ul><li><b><code>Fn</code></b>: solo <b>lee</b> lo capturado (<code>|ms| ms &gt; umbral</code>). Se puede llamar muchas veces, incluso desde varios lugares a la vez.</li><li><b><code>FnMut</code></b>: <b>modifica</b> lo capturado (<code>|…| { visitadas += 1; … }</code>). Se puede llamar muchas veces, pero de una en una, y la variable donde se guarda tiene que ser <code>mut</code>.</li><li><b><code>FnOnce</code></b>: <b>consume</b> lo capturado, lo mueve afuera (<code>move || { let dueno = ruta; … }</code>). Solo se puede llamar <b>una vez</b>, porque después de la primera el valor ya no está.</li></ul></div><figure class="fig fig-esquema" id="07-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:738px" role="img" aria-label="Los tres traits de los closures, uno dentro del otro. El más grande es FnOnce: se puede llamar una vez y puede consumir lo que captura, como en move || { let dueno = ruta; }. Dentro está FnMut: se puede llamar muchas veces y puede modificar lo que captura, como en |l| { visitadas += 1; }. Dentro de ese está Fn, el más estricto: solo lee lo que captura y se puede llamar muchas veces, como en |ms| ms &gt; umbral. Todo Fn es también FnMut, y todo FnMut es también FnOnce. El compilador elige el trait más permisivo que permite el cuerpo del closure.">
+<defs>
+<marker id="f07d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f07d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f07d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f07d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="20" y="20" width="860" height="340" rx="8" class="c-red"/>
+<text x="40" y="48" class="t t-b" text-anchor="start" >FnOnce · se puede llamar UNA vez: puede consumir (mover) lo que captura</text>
+<text x="40" y="72" class="t t-s t-mono" text-anchor="start" >move || { let dueno = ruta; println!("{dueno}"); }</text>
+<rect x="50" y="94" width="800" height="250" rx="8" class="c-tra"/>
+<text x="70" y="122" class="t t-b" text-anchor="start" >FnMut · se puede llamar muchas veces: puede MODIFICAR lo que captura</text>
+<text x="70" y="146" class="t t-s t-mono" text-anchor="start" >|(estado, _)| { visitadas += 1; *estado &gt;= 500 }</text>
+<rect x="80" y="168" width="740" height="160" rx="8" class="c-apl"/>
+<text x="100" y="196" class="t t-b" text-anchor="start" >Fn · se puede llamar muchas veces, desde varios lugares: solo LEE lo que captura</text>
+<text x="100" y="220" class="t t-s t-mono" text-anchor="start" >|ms| ms &gt; umbral</text>
+<text x="100" y="252" class="t t-s" text-anchor="start" >Es la que piden los filtros que se comparten: Box&lt;dyn Fn(&amp;Linea) -&gt; bool&gt;.</text>
+<text x="100" y="284" class="t t-s t-m" text-anchor="start" >Todo Fn es también FnMut, y todo FnMut es también FnOnce.</text>
+<text x="100" y="308" class="t t-s t-m" text-anchor="start" >Por eso una función que pide FnOnce acepta los tres, y una que pide Fn solo acepta el más estricto.</text>
+<rect x="20" y="376" width="860" height="32" rx="8" class="caja"/>
+<text x="450.0" y="396.0" class="t t-s t-m" text-anchor="middle" >No eliges el trait al escribir el closure: el compilador mira qué hace el cuerpo con lo capturado y asigna el más permisivo.</text>
+</svg></div><figcaption><b>Los tres traits de los closures, uno dentro del otro.</b> Cada closure tiene el trait más estricto que su cuerpo permite. Todo <code>Fn</code> también sirve donde se pida <code>FnMut</code>, y todo <code>FnMut</code> donde se pida <code>FnOnce</code>. Por eso una función que acepta <code>FnOnce</code> acepta cualquier closure, y una que pide <code>Fn</code> exige uno que solo lea.</figcaption></figure><div class="prose"><p>Son los tres modos de los capítulos <a href="https://aaramirez.github.io/rust/04-ownership.html" target="_blank" rel="noopener">4</a> y <a href="https://aaramirez.github.io/rust/05-prestamos-y-lifetimes.html" target="_blank" rel="noopener">5</a> aplicados a lo que captura una función: leer (<code>&amp;</code>), modificar (<code>&amp;mut</code>) o mover. Y, igual que allá, el compilador las hace cumplir. Si llamas dos veces a un closure <code>FnOnce</code>, el mensaje usa las palabras del ownership: <b>«use of moved value»</b>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0382]: use of moved value: `consumir`</span>
+<span class="ln"> --&gt; c.rs:8:5</span>
+<span class="ln">  |</span>
+<span class="ln">7 |     consumir();</span>
+<span class="ln">  |     ---------- `consumir` moved due to this call</span>
+<span class="ln">8 |     consumir();</span>
+<span class="ln">  |     ^^^^^^^^ value used here after move</span>
+<span class="ln">  |</span>
+<span class="ln">note: closure cannot be invoked more than once because it moves the variable `ruta` out of its environment</span>
+<span class="ln">note: this value implements `FnOnce`, which causes it to be moved when called</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y si un closure modifica una variable pero lo guardas en un <code>let</code> sin <code>mut</code>, el error es el <code>E0596</code> que ya conoces: «cannot borrow <code>contar</code> as mutable, as it is not declared as mutable». El compilador te dice, además, qué cambiar.</p><p><b><code>move</code></b> merece un párrafo. Escribir <code>move || …</code> le dice al closure que <b>tome posesión</b> de lo que captura en lugar de prestarlo. No cambia el trait que le toca: un <code>move</code> que solo lee sigue siendo <code>Fn</code>. Importa sobre todo cuando el closure tiene que <b>vivir más que el lugar donde nació</b>, como cuando se lo entrega a otro hilo; el capítulo <a href="https://aaramirez.github.io/rust/09-concurrencia.html" target="_blank" rel="noopener">9, Concurrencia sin miedo</a>, lo usa con <code>thread::spawn</code>.</p><p>Para recibir o devolver closures se usan los mismos traits como límites. Una lista de filtros del analizador, de las que Gonzalo quiere elegir «solo los errores», «solo las lentas», guarda cada uno en un <code>Box&lt;dyn Fn&gt;</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">type Filtro = Box&lt;dyn Fn(&amp;Linea&lt;'_&gt;) -&gt; bool&gt;;</span>
+<span class="ln"></span>
+<span class="ln">let corte = 1000;</span>
+<span class="ln">let filtros: Vec&lt;(&amp;str, Filtro)&gt; = vec![</span>
+<span class="ln">    ("errores", Box::new(|l| l.nivel == Nivel::Error)),</span>
+<span class="ln">    ("lentas", Box::new(move |l| matches!(l.evento, Evento::Peticion { ms, .. } if ms &gt; corte))),</span>
+<span class="ln">    ("de pedidos", Box::new(|l| l.servicio == "pedidos")),</span>
+<span class="ln">];</span>
+<span class="ln">for (nombre, filtro) in &amp;filtros {</span>
+<span class="ln">    let n = lineas.iter().filter(|l| filtro(l)).count();</span>
+<span class="ln">    println!("  {nombre}: {n}");</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con la muestra salen <code>errores: 2</code>, <code>lentas: 2</code> y <code>de pedidos: 12</code>. Cada closure es un tipo distinto e invisible, y por eso para ponerlos juntos en un <code>Vec</code> hace falta el despacho dinámico de la sección anterior: <code>dyn Fn</code> es un <code>dyn Trait</code> más.</p></div></section>
+<section><h2>Iteradores: <code>map</code>, <code>filter</code> y <code>collect</code>, sin costo extra</h2><div class="analogia"><b>Imagínalo así</b><p>Una <b>línea de ensamblaje</b> en una fábrica. Las piezas llegan por una cinta; el primer puesto separa las defectuosas, el segundo marca las buenas, el tercero las cuenta. Dos propiedades importan. Primera: <b>la cinta solo avanza cuando el último puesto pide la siguiente pieza</b>; si nadie pide, no se mueve nada. Segunda: <b>ninguna pieza espera en una bodega entre puesto y puesto</b>; cada una pasa por todos los puestos antes de que entre la siguiente.</p></div><div class="prose"><p>Un <b>iterador</b> (<i>iterator</i>) es cualquier cosa que sabe entregar una secuencia de valores de uno en uno. La promesa del trait <code>Iterator</code> es mínima, un solo método: <code>next()</code>, que devuelve <code>Some(valor)</code> mientras haya y <code>None</code> cuando se acabó. Todo lo demás (<code>map</code>, <code>filter</code>, <code>sum</code>…) son métodos con cuerpo por omisión que se construyen sobre <code>next()</code>.</p><p>Un bucle <code>for</code> es solo azúcar sobre eso. Cada vuelta pide un valor con <code>next()</code>; cuando llega <code>None</code>, el bucle termina:</p></div><figure class="fig fig-flujo" id="07-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:738px" role="img" aria-label="Un for sobre un iterador, mensaje a mensaje. El for llama a next al iterador y recibe Some(41); vuelve a llamar y recibe Some(87); luego Some(23); y así hasta la última, cuando next devuelve None y el for termina. Abajo, lo que el for significa por dentro: un loop con un match sobre it.next(), con Some(x) que ejecuta el cuerpo y None que sale del bucle.">
+<defs>
+<marker id="f07d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f07d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f07d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f07d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="60" y="20" width="230" height="40" rx="8" class="c-apl"/>
+<text x="175.0" y="44.0" class="t t-s t-mono t-b" text-anchor="middle" >for ms in duraciones</text>
+<rect x="610" y="20" width="230" height="40" rx="8" class="c-tra"/>
+<text x="725.0" y="44.0" class="t t-s t-mono t-b" text-anchor="middle" >el iterador (iter())</text>
+<path d="M175 60V300" class="vida"/>
+<path d="M725 60V300" class="vida"/>
+<text x="450" y="90" class="t t-s t-mono" text-anchor="middle" >① next()</text>
+<path d="M175 98H722" class="ln" marker-end="url(#f07d5-a)" style="stroke-width:2"/>
+<path d="M725 118H178" class="ln ln-d" marker-end="url(#f07d5-a)" style="stroke-width:2"/>
+<text x="450" y="114" class="t t-s t-mono k-tra" text-anchor="middle" >Some(41)</text>
+<text x="450" y="140" class="t t-s t-mono" text-anchor="middle" >② next()</text>
+<path d="M175 148H722" class="ln" marker-end="url(#f07d5-a)" style="stroke-width:2"/>
+<path d="M725 168H178" class="ln ln-d" marker-end="url(#f07d5-a)" style="stroke-width:2"/>
+<text x="450" y="164" class="t t-s t-mono k-tra" text-anchor="middle" >Some(87)</text>
+<text x="450" y="190" class="t t-s t-mono" text-anchor="middle" >③ next()</text>
+<path d="M175 198H722" class="ln" marker-end="url(#f07d5-a)" style="stroke-width:2"/>
+<path d="M725 218H178" class="ln ln-d" marker-end="url(#f07d5-a)" style="stroke-width:2"/>
+<text x="450" y="214" class="t t-s t-mono k-tra" text-anchor="middle" >Some(23)</text>
+<text x="450" y="246" class="t t-s t-m" text-anchor="middle" >…  una vuelta por elemento  …</text>
+<text x="450" y="276" class="t t-s t-mono" text-anchor="middle" >④ next()</text>
+<path d="M175 284H722" class="ln" marker-end="url(#f07d5-a)" style="stroke-width:2"/>
+<path d="M725 304H178" class="ln ln-d" marker-end="url(#f07d5-w)" style="stroke-width:2;stroke:var(--warm)"/>
+<text x="450" y="300" class="t t-s t-mono k-warm" text-anchor="middle" >None</text>
+<text x="60" y="326" class="t t-s k-warm" text-anchor="start" >el for termina</text>
+<rect x="60" y="340" width="780" height="76" rx="8" class="caja"/>
+<text x="76" y="362.0" class="t t-s t-mono" text-anchor="start" >loop {</text>
+<text x="76" y="382.0" class="t t-s t-mono" text-anchor="start" >    match it.next() { Some(ms) =&gt; { /* el cuerpo del for */ } None =&gt; break }</text>
+<text x="76" y="402.0" class="t t-s t-m" text-anchor="start" >}   ← esto es lo que el compilador entiende por un for</text>
+</svg></div><figcaption><b>Un <code>for</code> sobre un iterador.</b> El bucle llama a <code>next()</code> y recibe <code>Some(41)</code>; vuelve a llamar y recibe <code>Some(87)</code>, luego <code>Some(23)</code>, y así hasta que <code>next()</code> devuelve <code>None</code>: entonces el bucle termina. Abajo, lo que el compilador entiende por un <code>for</code>: un <code>loop</code> con un <code>match</code> sobre <code>next()</code>.</figcaption></figure><div class="prose"><p>Los <b>adaptadores</b> (<i>adapters</i>) son métodos que reciben un iterador y devuelven otro iterador: <code>map</code> transforma cada valor, <code>filter</code> deja pasar solo los que cumplen, <code>filter_map</code> hace las dos cosas y descarta los <code>None</code>, <code>enumerate</code> agrega el número de orden, <code>zip</code> junta dos secuencias, <code>take</code> toma los primeros. Los <b>consumidores</b> (<i>consumers</i>) son los que tiran de la cadena y producen un resultado: <code>collect</code> arma una colección, <code>sum</code> suma, <code>count</code> cuenta, <code>max</code> y <code>min</code> buscan, <code>find</code> busca el primero, <code>fold</code> acumula con la regla que tú digas.</p><p>Esta es la pregunta de Gonzalo, «¿cuántas peticiones fallaron y cuánto tardaron?», sobre la muestra (<code>cap07_iteradores</code>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let lineas: Vec&lt;Linea&lt;'_&gt;&gt; = texto.lines().filter_map(|l| leer_linea(l).ok()).collect();</span>
+<span class="ln"></span>
+<span class="ln">let peticiones: Vec&lt;(u16, u32)&gt; = lineas</span>
+<span class="ln">    .iter()</span>
+<span class="ln">    .filter_map(|l| match l.evento {</span>
+<span class="ln">        Evento::Peticion { estado, ms, .. } =&gt; Some((estado, ms)),</span>
+<span class="ln">        Evento::Mensaje(_) =&gt; None,</span>
+<span class="ln">    })</span>
+<span class="ln">    .collect();</span>
+<span class="ln"></span>
+<span class="ln">let fallidas: Vec&lt;u32&gt; = peticiones</span>
+<span class="ln">    .iter()</span>
+<span class="ln">    .filter(|(estado, _)| *estado &gt;= 500)</span>
+<span class="ln">    .map(|(_, ms)| *ms)</span>
+<span class="ln">    .collect();</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y lo que imprime: 12 líneas leídas, 10 peticiones y <code>duración de las 5xx: [2003, 2001]</code>. Cada paso es una frase («lee y descarta las ilegibles», «solo las peticiones», «solo las 5xx», «solo la duración») y juntas son una consulta. Observa dos cosas del código: <code>filter_map(|l| leer_linea(l).ok())</code> convierte cada <code>Result</code> en una <code>Option</code> con <code>.ok()</code> y descarta lo ilegible (el capítulo siguiente muestra mejores formas de manejar esas líneas), y <code>collect</code> necesita que se le diga <b>qué colección</b> armar. Sin esa pista, el compilador no adivina:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0283]: type annotations needed</span>
+<span class="ln"> --&gt; j.rs:6:9</span>
+<span class="ln">  |</span>
+<span class="ln">6 |     let lista = v.iter().map(|x| x + 1).collect();</span>
+<span class="ln">  |         ^^^^^                           ------- type must be known at this point</span>
+<span class="ln">  |</span>
+<span class="ln">  = note: the type must implement `FromIterator&lt;i32&gt;`</span>
+<span class="ln">help: consider giving `lista` an explicit type</span>
+<span class="ln">  |</span>
+<span class="ln">6 |     let lista: Vec&lt;_&gt; = v.iter().map(|x| x + 1).collect();</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Se arregla con <code>let lista: Vec&lt;_&gt; = …</code> o con <code>collect::&lt;Vec&lt;_&gt;&gt;()</code>, la forma que Rust llama <i>turbofish</i> (por el aspecto de <code>::&lt;&gt;</code>). <code>collect</code> sabe armar más que listas: un <code>HashMap</code>, un <code>String</code> y hasta un <code>Result&lt;Vec&lt;_&gt;, _&gt;</code>, que se detiene en el primer error: justo lo que usa el capítulo 8.</p></div><figure class="fig fig-flujo" id="07-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 340" style="min-width:738px" role="img" aria-label="La tubería de iteradores sobre la muestra del registro. Seis etapas: texto.lines() produce 12 líneas; filter_map con leer_linea conserva las 12 legibles; filter_map que extrae la petición deja 10; filter con estado 500 o más deja 2, los dos 503; map a la duración deja 2003 y 2001; y el consumidor, sum o collect, produce el resultado. Los adaptadores son perezosos: no hacen nada hasta que el consumidor pide el siguiente elemento con next.">
+<defs>
+<marker id="f07d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f07d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f07d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f07d6-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+</defs>
+<rect x="24" y="90" width="126" height="62" rx="8" class="c-apl"/>
+<text x="87.0" y="117.0" class="t t-s t-mono t-b" text-anchor="middle" >texto.lines()</text>
+<text x="87.0" y="133.0" class="t t-xs t-m" text-anchor="middle" >la fuente</text>
+<path d="M150 121H170" class="ln" marker-end="url(#f07d6-a)" style="stroke-width:2"/>
+<rect x="24" y="176" width="126" height="34" rx="8" class="caja"/>
+<text x="87.0" y="197.0" class="t t-s" text-anchor="middle" >12 líneas de texto</text>
+<path d="M87.0 152V176" class="ln ln-d" marker-end="url(#f07d6-a)"/>
+<rect x="172" y="90" width="126" height="62" rx="8" class="c-tra"/>
+<text x="235.0" y="117.0" class="t t-s t-mono t-b" text-anchor="middle" >filter_map(</text>
+<text x="235.0" y="133.0" class="t t-xs t-m" text-anchor="middle" >leer_linea → ok)</text>
+<path d="M298 121H318" class="ln" marker-end="url(#f07d6-a)" style="stroke-width:2"/>
+<rect x="172" y="176" width="126" height="34" rx="8" class="caja"/>
+<text x="235.0" y="197.0" class="t t-s" text-anchor="middle" >12 Linea</text>
+<path d="M235.0 152V176" class="ln ln-d" marker-end="url(#f07d6-a)"/>
+<rect x="320" y="90" width="126" height="62" rx="8" class="c-tra"/>
+<text x="383.0" y="117.0" class="t t-s t-mono t-b" text-anchor="middle" >filter_map(</text>
+<text x="383.0" y="133.0" class="t t-xs t-m" text-anchor="middle" >solo peticiones)</text>
+<path d="M446 121H466" class="ln" marker-end="url(#f07d6-a)" style="stroke-width:2"/>
+<rect x="320" y="176" width="126" height="34" rx="8" class="caja"/>
+<text x="383.0" y="197.0" class="t t-s" text-anchor="middle" >10 peticiones</text>
+<path d="M383.0 152V176" class="ln ln-d" marker-end="url(#f07d6-a)"/>
+<rect x="468" y="90" width="126" height="62" rx="8" class="c-tra"/>
+<text x="531.0" y="117.0" class="t t-s t-mono t-b" text-anchor="middle" >filter(</text>
+<text x="531.0" y="133.0" class="t t-xs t-m" text-anchor="middle" >estado &gt;= 500)</text>
+<path d="M594 121H614" class="ln" marker-end="url(#f07d6-a)" style="stroke-width:2"/>
+<rect x="468" y="176" width="126" height="34" rx="8" class="caja"/>
+<text x="531.0" y="197.0" class="t t-s" text-anchor="middle" >2: 503 y 503</text>
+<path d="M531.0 152V176" class="ln ln-d" marker-end="url(#f07d6-a)"/>
+<rect x="616" y="90" width="126" height="62" rx="8" class="c-tra"/>
+<text x="679.0" y="117.0" class="t t-s t-mono t-b" text-anchor="middle" >map(|p| p.ms)</text>
+<text x="679.0" y="133.0" class="t t-xs t-m" text-anchor="middle" >la duración</text>
+<path d="M742 121H762" class="ln" marker-end="url(#f07d6-a)" style="stroke-width:2"/>
+<rect x="616" y="176" width="126" height="34" rx="8" class="caja"/>
+<text x="679.0" y="197.0" class="t t-s" text-anchor="middle" >2003 y 2001</text>
+<path d="M679.0 152V176" class="ln ln-d" marker-end="url(#f07d6-a)"/>
+<rect x="764" y="90" width="126" height="62" rx="8" class="c-red"/>
+<text x="827.0" y="117.0" class="t t-s t-mono t-b" text-anchor="middle" >collect()</text>
+<text x="827.0" y="133.0" class="t t-xs t-m" text-anchor="middle" >el consumidor</text>
+<rect x="764" y="176" width="126" height="34" rx="8" class="caja"/>
+<text x="827.0" y="197.0" class="t t-s" text-anchor="middle" >[2003, 2001]</text>
+<path d="M827.0 152V176" class="ln ln-d" marker-end="url(#f07d6-a)"/>
+<text x="24" y="64" class="t t-xs t-m" text-anchor="start" >ADAPTADORES (perezosos: no hacen nada por sí solos)</text>
+<path d="M172 74H742" class="ln" style="stroke:var(--muted);stroke-width:2"/>
+<text x="764" y="64" class="t t-xs k-warm" text-anchor="start" >CONSUMIDOR: tira</text>
+<path d="M764 74H890" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<text x="24" y="238" class="t t-s t-m" text-anchor="start" >lo que fluye entre etapas ↑</text>
+<rect x="24" y="258" width="852" height="62" rx="8" class="caja"/>
+<text x="450.0" y="285.0" class="t t-s" text-anchor="middle" >Nada se calcula hasta que el consumidor llama a next(). Cada elemento recorre toda la cadena antes de pedir el siguiente,</text>
+<text x="450.0" y="301.0" class="t t-s" text-anchor="middle" >y no se crea ninguna lista intermedia: por eso la tubería cuesta lo mismo que el bucle escrito a mano.</text>
+</svg></div><figcaption><b>La tubería sobre la muestra del registro.</b> Seis etapas de izquierda a derecha, con lo que fluye entre ellas: 12 líneas de texto, 12 <code>Linea</code>, 10 peticiones, 2 con estado 5xx (los dos 503) y sus duraciones, 2003 y 2001. Los adaptadores no hacen nada solos; el consumidor, a la derecha, es el que pide el siguiente elemento.</figcaption></figure><div class="prose"><p>Las dos propiedades de la línea de ensamblaje son reales. <b>Pereza</b> (<i>laziness</i>): crear <code>texto.lines().filter(…).map(…)</code> no ejecuta nada; los adaptadores solo describen la cadena y el trabajo empieza cuando un consumidor llama a <code>next()</code>. En <code>cap07_iteradores</code> se ve con <code>find</code>: busca la primera petición con estado 5xx y se detiene en cuanto la encuentra; mira <b>4 de las 10</b>, no las diez. <b>Sin listas intermedias</b>: cada elemento atraviesa toda la cadena antes de que se pida el siguiente. Si lo haces en JavaScript con <code>arr.filter(...).map(...)</code>, cada paso crea un arreglo nuevo con todos los resultados; en Python, una expresión generadora es perezosa, como la de Rust. La de Rust, además, se compila a un bucle.</p><p>Y de ahí sale la promesa de este capítulo, la <b>abstracción de costo cero</b> (<i>zero-cost abstraction</i>), con las palabras de Bjarne Stroustrup, el creador de C++, que el libro oficial de Rust cita: lo que no usas no lo pagas, y lo que usas no podrías escribirlo mejor a mano. El libro de Rust midió un bucle <code>for</code> frente a la versión con iteradores sobre un libro entero, y la diferencia fue del 2 %, a favor de los iteradores (unos 19,2 ms frente a 19,6 ms); concluye que se compilan a «aproximadamente el mismo código». No es magia: es que los genéricos se monomorfizan (la sección tercera) y los closures se incrustan. En <code>--release</code>, escribir en alto nivel cuesta como escribir en bajo nivel. Lo mismo vale para los registros de Gonzalo: el archivo completo de la noche (180.096 líneas) se analiza en unos 0,05 segundos (lectura incluida) con la versión <i>release</i> de <code>analizar</code>, la que usa la biblioteca con bucles; la sintaxis que prefieras no cambia ese costo.</p><p>Hay una última parte del trato. Tres métodos distintos producen un iterador desde una colección: <code>iter()</code> (presta cada elemento, <code>&amp;T</code>), <code>iter_mut()</code> (presta para modificar, <code>&amp;mut T</code>) y <code>into_iter()</code> (consume la colección y entrega cada elemento, <code>T</code>). Son los tres modos del ownership aplicados a recorrer, y el compilador exige los mismos permisos que en el capítulo 5. Y también puedes hacer tus propios iteradores: basta implementar <code>next</code>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">struct Cuenta { actual: u32, tope: u32 }</span>
+<span class="ln"></span>
+<span class="ln">impl Iterator for Cuenta {</span>
+<span class="ln">    type Item = u32;</span>
+<span class="ln">    fn next(&amp;mut self) -&gt; Option&lt;u32&gt; {</span>
+<span class="ln">        if self.actual &lt; self.tope { self.actual += 1; Some(self.actual) } else { None }</span>
+<span class="ln">    }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con eso, <code>Cuenta { actual: 0, tope: 5 }</code> obtiene gratis <code>map</code>, <code>filter</code>, <code>zip</code>, <code>sum</code> y todo el resto: el trait <code>Iterator</code> trae decenas de métodos con cuerpo, y ninguno tiene que escribirse otra vez.</p></div><div class="lab" id="07-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Tubería de iteradores: encadena adaptadores sobre el registro y mira cada resultado intermedio</h3></div><p class="hint">Las doce líneas de la muestra pasan por una tubería que armas tú: elige el filtro por estado, mueve el umbral de duración, elige el <code>map</code> y el consumidor. Mira en cada etapa qué elementos pasan, cuáles se descartan y cuántos <b>llegó a examinar</b> la tubería: con <code>find</code> o <code>take</code> se detiene antes de leer todo. Los resultados son los de la muestra real; el cálculo lo simula JavaScript.</p><style>
+[id="07-lab-2"] .r7l2-cod{font:500 .76rem/1.5 var(--f-mono);border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:8px 12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+[id="07-lab-2"] .r7l2-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="07-lab-2"] table.r7l2-t{border-collapse:collapse;width:100%;min-width:560px;font:500 .72rem var(--f-mono);color:var(--ink)}
+[id="07-lab-2"] .r7l2-t th{font:700 .66rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+[id="07-lab-2"] .r7l2-t td{padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+[id="07-lab-2"] .r7l2-t tr:last-child td{border-bottom:0}
+[id="07-lab-2"] .r7l2-t td.r7l2-si{color:var(--good);font-weight:700}
+[id="07-lab-2"] .r7l2-t td.r7l2-no{color:var(--warm);font-weight:700}
+[id="07-lab-2"] .r7l2-t td.r7l2-na{color:var(--muted)}
+[id="07-lab-2"] .r7l2-t tr.r7l2-fuera td{opacity:.45}
+[id="07-lab-2"] .r7l2-t tr.r7l2-sale td:last-child{color:var(--accent);font-weight:700}
+[id="07-lab-2"] .r7l2-t tr.r7l2-actual td{background:var(--accent-soft)}
+[id="07-lab-2"] .r7l2-datos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin-top:8px}
+[id="07-lab-2"] .r7l2-dato{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;display:grid;gap:2px;min-width:0}
+[id="07-lab-2"] .r7l2-dato b{font:700 1rem var(--f-mono);color:var(--accent);overflow-wrap:anywhere}
+[id="07-lab-2"] .r7l2-dato span{font:500 .72rem var(--f-display);color:var(--muted)}
+[id="07-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="opciones">
+  <label>filter por estado
+    <select id="r7l2-est" aria-label="Filtro por estado">
+      <option value="0">ninguno</option>
+      <option value="400">estado &gt;= 400</option>
+      <option value="500" selected>estado &gt;= 500</option>
+    </select></label>
+  <label>filter por duración: <b id="r7l2-umb-v">sin filtro</b>
+    <input type="range" id="r7l2-umb" min="0" max="2100" step="50" value="0" aria-label="Umbral de duración en milisegundos"></label>
+  <label>map
+    <select id="r7l2-map" aria-label="Transformación map">
+      <option value="ms" selected>duración (ms)</option>
+      <option value="estado">estado</option>
+      <option value="nada">sin map (el par)</option>
+    </select></label>
+  <label>consumidor
+    <select id="r7l2-con" aria-label="Consumidor">
+      <option value="collect" selected>collect::&lt;Vec&lt;_&gt;&gt;()</option>
+      <option value="sum">sum()</option>
+      <option value="count">count()</option>
+      <option value="max">max()</option>
+      <option value="next">next() (el primero)</option>
+      <option value="take3">take(3).collect()</option>
+    </select></label>
+</div>
+<div class="btns">
+  <button type="button" id="r7l2-paso">Paso</button>
+  <button type="button" id="r7l2-play" class="primary" aria-pressed="false">Iniciar</button>
+  <button type="button" id="r7l2-rein">Reiniciar</button>
+</div>
+<pre class="r7l2-cod" id="r7l2-cod" aria-label="La tubería en Rust"></pre>
+<div class="r7l2-scroll">
+<table class="r7l2-t" aria-label="Qué pasa con cada línea de la muestra">
+  <thead><tr><th>#</th><th>línea</th><th>leer_linea</th><th>petición</th><th>estado</th><th>duración</th><th>sale</th></tr></thead>
+  <tbody id="r7l2-cuerpo"></tbody>
+</table>
+</div>
+<div class="r7l2-datos">
+  <div class="r7l2-dato"><b id="r7l2-d-res">-</b><span>resultado del consumidor</span></div>
+  <div class="r7l2-dato"><b id="r7l2-d-exa">0 de 12</b><span>líneas que la tubería llegó a examinar</span></div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r7l2-out"></span></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Cambia la tubería y mira el resultado</h3></div><p>Desde la raíz del proyecto <code>analizador-rs</code>:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap07_iteradores</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre el ejemplo y anota las ocho líneas de salida.</span></li><li><span>Abre <code>examples/cap07_iteradores.rs</code> y cambia <code>let umbral = 1000;</code> por <code>let umbral = 50;</code>. Corre otra vez y mira la línea «peticiones de más de … ms».</span></li><li><span>Cambia <code>*estado &gt;= 500</code> por <code>*estado &gt;= 400</code> en el filtro de <code>fallidas</code> y mira la línea «duración de las 5xx».</span></li><li><span>Antes de <code>Ok(())</code>, agrega esta línea, sin <code>let</code>, y corre otra vez: <code>peticiones.iter().map(|(_, ms)| { println!("map {ms}"); ms });</code></span></li></ol><p><b>Qué observar:</b> con umbral 50 salen 4 peticiones (87, 2003, 95 y 2001 ms) en lugar de 2. Con <code>&gt;= 400</code> entra el 403 de 12 ms: la lista tiene tres duraciones, <code>[2003, 12, 2001]</code> (el nombre «5xx» de la línea ya no es exacto: es el filtro, no el texto, el que manda). Con la línea del paso 4, el compilador avisa «unused <code>Map</code> that must be used» y agrega la nota «iterators are lazy and do nothing unless consumed»; y no se imprime ningún «map …»: los iteradores son perezosos, y sin consumidor la cadena no hace nada.</p></div><div class="caso"><b>Un caso real</b><p><b>El iterador que se volvió paralelo con una letra.</b> Rayon, una de las bibliotecas de paralelismo de datos más usadas de Rust, permite convertir <code>texto.lines().map(...).sum()</code> en <code>texto.par_lines().map(...).sum()</code> cambiando una sola palabra: reparte el trabajo entre los núcleos. Es posible porque <code>map</code>, <code>filter</code> y <code>sum</code> son métodos de traits, y Rayon escribe sus propios traits con los mismos nombres. Es lo que hace el capítulo <a href="https://aaramirez.github.io/rust/09-concurrencia.html" target="_blank" rel="noopener">9, Concurrencia sin miedo</a>, con el registro completo de la noche del incidente.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Abstracciones de costo cero: escribir en alto nivel y pagar como en bajo nivel.</b> El problema de Gonzalo era preguntar cosas al registro sin un bucle por pregunta ni un costo escondido. Un <b>trait</b> describe lo que un tipo sabe hacer, sin herencia: cada tipo escribe su <code>impl</code>, y la regla de los huérfanos evita choques. Los <b>genéricos</b> con límites de trait (<code>T: PartialOrd + Copy</code>) escriben una función una vez, y el compilador la <b>monomorfiza</b>: una copia por tipo, sin costo en ejecución (con <code>dyn</code>, una sola copia y una tabla virtual, para mezclar tipos). Los traits de la biblioteca estándar (<code>Display</code>, <code>Debug</code>, <code>From</code>, <code>Iterator</code>) sostienen la sintaxis del lenguaje, y <code>derive</code> los escribe por ti. Los <b>closures</b> capturan su entorno, y el compilador les asigna <code>Fn</code>, <code>FnMut</code> o <code>FnOnce</code> según lo que hagan con él. Los <b>iteradores</b> encadenan <code>map</code>, <code>filter</code> y <code>collect</code> de forma perezosa y sin listas intermedias, y en <i>release</i> cuestan lo mismo que el bucle a mano. Queda una pregunta que <code>filter_map(… .ok())</code> dejó escondida: qué hacer con las líneas que no se pueden leer. Eso es el capítulo <a href="https://aaramirez.github.io/rust/08-errores.html" target="_blank" rel="noopener">08 Errores con <code>Result</code> y el operador <code>?</code></a>. Lo que este capítulo usa de capítulos anteriores: <code>Option</code> y <code>match</code> del <a href="https://aaramirez.github.io/rust/06-structs-y-enums.html" target="_blank" rel="noopener">capítulo 6</a>, y los préstamos del <a href="https://aaramirez.github.io/rust/05-prestamos-y-lifetimes.html" target="_blank" rel="noopener">capítulo 5</a>.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué diferencia hay entre un trait de Rust y una interfaz de Go?</summary><p>En Go un tipo cumple una interfaz automáticamente si tiene los métodos; en Rust hay que declararlo con <code>impl Trait for Tipo</code>, lo que deja el contrato a la vista y permite implementar un trait solo si el trait o el tipo son del propio crate (regla de los huérfanos).</p></details><details><summary>¿Qué es la monomorfización y qué cuesta?</summary><p>Es que el compilador escribe una copia de una función genérica para cada tipo concreto con que se usa. En ejecución no cuesta nada (la llamada es directa y puede incrustarse); en compilación y en tamaño del ejecutable, sí.</p></details><details><summary>¿Cuándo conviene <code>dyn Trait</code> en vez de un genérico?</summary><p>Cuando necesitas tipos distintos en la misma colección (un <code>Vec&lt;Box&lt;dyn Describir&gt;&gt;</code>) o quieres menos código generado. Cuesta un salto por la tabla virtual en cada llamada.</p></details><details><summary>¿Por qué <code>Clone</code> no se puede usar como <code>dyn Clone</code>?</summary><p>Porque exige <code>Self: Sized</code> y para construir una tabla virtual el trait tiene que poder usarse sin conocer el tamaño del tipo. El compilador lo dice con el error <code>E0038</code> («is not dyn compatible»).</p></details><details><summary>¿Cuál es la diferencia entre <code>Fn</code>, <code>FnMut</code> y <code>FnOnce</code>?</summary><p><code>Fn</code> solo lee lo que captura y se llama muchas veces; <code>FnMut</code> lo modifica y se llama muchas veces, de una en una; <code>FnOnce</code> lo consume y solo se puede llamar una vez. Todo <code>Fn</code> es <code>FnMut</code> y todo <code>FnMut</code> es <code>FnOnce</code>.</p></details><details><summary>¿Qué hace <code>move</code> en un closure y cambia su trait?</summary><p>Hace que el closure tome posesión de lo que captura en lugar de prestarlo. No cambia el trait: un closure <code>move</code> que solo lee sigue siendo <code>Fn</code>. Importa cuando el closure debe vivir más que su lugar de origen, como en un hilo.</p></details><details><summary>¿Por qué <code>texto.lines().filter(…).map(…)</code> no hace nada si no hay un consumidor?</summary><p>Porque los adaptadores son perezosos: solo describen la cadena. El trabajo empieza cuando un consumidor (<code>collect</code>, <code>sum</code>, <code>count</code>, <code>find</code>…) llama a <code>next()</code>.</p></details><details><summary>¿Por qué <code>collect()</code> a veces pide una anotación de tipo?</summary><p>Porque puede armar muchas colecciones (<code>Vec</code>, <code>HashMap</code>, <code>String</code>, <code>Result&lt;Vec&lt;_&gt;, _&gt;</code>…) y el compilador no adivina cuál quieres. Se resuelve con <code>let x: Vec&lt;_&gt; = …</code> o con <code>collect::&lt;Vec&lt;_&gt;&gt;()</code>.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es <code>impl Trait</code> en la posición del tipo de retorno y en qué se diferencia de <code>Box&lt;dyn Trait&gt;</code>?<small>Pista: busca «return position impl Trait» en el libro de Rust y mira qué compila el compilador en cada caso.</small></li><li>¿Qué es un tipo asociado (<code>type Item = u32;</code> dentro de <code>impl Iterator</code>) y en qué se diferencia de un parámetro genérico del trait?<small>Pista: lee la sección «Associated Types» del libro, en el capítulo de traits avanzados.</small></li><li>¿Qué es una <b>implementación general</b> (<i>blanket impl</i>, como <code>impl&lt;T: Display&gt; ToString for T</code>) y qué excepciones tiene la regla de los huérfanos (los tipos «fundamentales» como <code>&amp;T</code> y <code>Box&lt;T&gt;</code>, o un tipo local como parámetro del trait)?<small>Pista: busca «blanket implementations» en el libro y «orphan rules» en la referencia de Rust.</small></li><li>¿Qué otros adaptadores tiene <code>Iterator</code> además de <code>map</code> y <code>filter</code>, y cuándo usarías <code>flat_map</code>, <code>scan</code> o <code>step_by</code>?<small>Pista: abre la página <code>std::iter::Iterator</code> y lee la lista de métodos.</small></li><li>¿Qué genera el compilador por dentro para un closure que captura variables, y cómo cambia esa estructura si captura por referencia o con <code>move</code>?<small>Pista: busca «closure types» en la referencia y mira el MIR de un closure en el Rust Playground (desde el menú del botón <i>Run</i>).</small></li><li>¿Qué es <code>PhantomData</code> y para qué sirve en un tipo genérico?<small>Pista: léelo en la documentación de <code>std::marker</code>.</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://doc.rust-lang.org/book/ch10-00-generics.html" target="_blank" rel="noopener">El libro de Rust: tipos genéricos, traits y lifetimes <small>la referencia oficial de genéricos y traits, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch13-01-closures.html" target="_blank" rel="noopener">El libro de Rust: closures <small>capturas y los tres traits, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch13-02-iterators.html" target="_blank" rel="noopener">El libro de Rust: iteradores <small>adaptadores, consumidores y pereza, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch13-04-performance.html" target="_blank" rel="noopener">El libro de Rust: bucles frente a iteradores <small>la medición de costo cero que se cita arriba, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/book/ch18-02-trait-objects.html" target="_blank" rel="noopener">El libro de Rust: objetos de trait <small><code>dyn Trait</code> y la tabla virtual, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/std/iter/trait.Iterator.html" target="_blank" rel="noopener">La referencia de <code>Iterator</code> <small>todos los métodos, con ejemplos, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="07-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  // tipos de cada función: ok=cumple los límites; err=mensaje real del compilador (abreviado)
+  const TIPOS={
+    gen:[
+      {id:'u32',lit:'&[41u32, 87, 23]',ok:true,sel:true},
+      {id:'f64',lit:'&[0.5f64, 2.25]',ok:true,sel:true},
+      {id:'char',lit:"&['a', 'z']",ok:true,sel:false},
+      {id:'String',lit:'&nombres',ok:false,sel:false,err:['error[E0277]: the trait bound `String: Copy` is not satisfied','the trait `Copy` is not implemented for `String`','note: required by a bound in `mayor`']},
+      {id:'Nivel',lit:'&[Nivel::Info, Nivel::Aviso]',ok:false,sel:false,err:['error[E0277]: can\'t compare `Nivel` with `Nivel`','the trait `PartialOrd` is not implemented for `Nivel`','help: consider annotating `Nivel` with `#[derive(PartialOrd)]`']}
+    ],
+    dyn:[
+      {id:'Nivel',lit:'&Nivel::Error',ok:true,sel:true,vt:'Nivel::describir'},
+      {id:'Linea',lit:'&linea',ok:true,sel:true,vt:'Linea::describir'},
+      {id:'Clase',lit:'&Clase::Exito',ok:false,sel:false,err:['error[E0277]: the trait bound `Clase: Describir` is not satisfied','the trait `Describir` is not implemented for `Clase`','help: the trait `Describir` is implemented for `Nivel`']}
+    ]
+  };
+  const sel={gen:{},dyn:{}};
+  Object.keys(TIPOS).forEach(k=>TIPOS[k].forEach(t=>{sel[k][t.id]=t.sel;}));
+  const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  function armar(){
+    const modo=$('#r7l1-fn').value;
+    const cont=$('#r7l1-tipos');cont.innerHTML='';
+    TIPOS[modo].forEach(t=>{
+      const l=document.createElement('label');
+      const c=document.createElement('input');c.type='checkbox';c.checked=sel[modo][t.id];c.setAttribute('aria-label','Llamar con '+t.id);
+      c.addEventListener('change',()=>{sel[modo][t.id]=c.checked;pintar();});
+      l.appendChild(c);l.appendChild(document.createTextNode(t.id));cont.appendChild(l);
+    });
+    $('#r7l1-optw').style.display=modo==='gen'?'':'none';
+    pintar();
+  }
+  function pintar(){
+    const modo=$('#r7l1-fn').value,opt=$('#r7l1-o').checked&&modo==='gen';
+    const usados=TIPOS[modo].filter(t=>sel[modo][t.id]);
+    const buenos=usados.filter(t=>t.ok),malos=usados.filter(t=>!t.ok);
+    const fn=modo==='gen'?'mayor':'mostrar';
+    $('#r7l1-cod').textContent=usados.length?usados.map(t=>fn+'('+t.lit+');').join('\n'):'// marca al menos un tipo';
+    $('#r7l1-izq').innerHTML=usados.length?usados.map(t=>'<div class="r7l1-tarj'+(t.ok?'':' r7l1-mal')+'"><b>'+esc(fn+'('+t.id+')')+'</b><small>'+(t.ok?'cumple los límites':'no cumple un límite')+'</small></div>').join(''):'<div class="r7l1-vacia">Sin llamadas.</div>';
+    let h='';
+    if(modo==='gen'){
+      buenos.forEach(t=>{
+        h+=opt
+          ?'<div class="r7l1-tarj r7l1-vt"><b>mayor::&lt;'+esc(t.id)+'&gt; (incrustada)</b><small>sin copia aparte: el optimizador la copió dentro de quien la llama</small></div>'
+          :'<div class="r7l1-tarj r7l1-ok"><b>example::mayor::&lt;'+esc(t.id)+'&gt;</b><small>una copia propia, con la comparación de '+esc(t.id)+' y llamada directa</small></div>';
+      });
+    }else if(buenos.length){
+      h+='<div class="r7l1-tarj r7l1-ok"><b>example::mostrar(&amp;dyn Describir)</b><small>una sola copia: recibe dos punteros, el dato y la vtable, y salta por la tabla</small></div>';
+      buenos.forEach(t=>{
+        h+='<div class="r7l1-tarj r7l1-vt"><b>vtable de '+esc(t.id)+'</b><small>drop · tamaño y alineación · describir → '+esc(t.vt)+'</small></div>';
+      });
+    }
+    malos.forEach(t=>{
+      h+='<div class="r7l1-tarj r7l1-mal"><b>no compila</b>'+t.err.map(esc).join('<br>')+'<small>el error aparece al compilar, antes de que exista ninguna copia</small></div>';
+    });
+    $('#r7l1-der').innerHTML=h||'<div class="r7l1-vacia">Nada que generar.</div>';
+    let s;
+    if(!usados.length)s='Marca uno o más tipos para ver qué hace el compilador.';
+    else if(modo==='gen'){
+      const n=buenos.length;
+      s=malos.length?'Hay '+malos.length+(malos.length>1?' llamadas que no compilan':' llamada que no compila')+': el compilador rechaza al tipo que no cumple los límites de mayor, y el programa entero no se compila. ':'';
+      if(n&&opt)s+='Con optimización, las '+n+(n>1?' copias se incrustan':' copia se incrusta')+' en quien las llama: ya no queda ninguna función mayor aparte (es lo que se ve en Compiler Explorer con -C opt-level=3).';
+      else if(n)s+='Resultado: '+n+(n>1?' copias':' copia')+' de mayor, una por tipo distinto ('+buenos.map(t=>t.id).join(', ')+'). Es la monomorfización: costo cero al ejecutar, más código al compilar.';
+    }else{
+      const n=buenos.length;
+      s=malos.length?'Clase no implementa Describir, así que no puede pasar como dyn Describir: el compilador lo rechaza. ':'';
+      if(n)s+='Resultado: una sola copia de mostrar, sin importar cuántos tipos llegan ('+n+'), y una vtable por tipo. Cada llamada cuesta un salto por la tabla.';
+    }
+    $('#r7l1-out').textContent=s;
+  }
+  $('#r7l1-fn').addEventListener('change',armar);
+  $('#r7l1-o').addEventListener('change',pintar);
+  armar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="07-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  // la muestra real de 12 líneas (registros/muestra.log)
+  const TEXTO=[
+    '2026-11-27T19:39:58-05:00 INFO pedidos GET /api/v1/pedidos 200 41ms',
+    '2026-11-27T19:39:59-05:00 INFO pedidos POST /api/v1/pedidos 201 87ms',
+    '2026-11-27T19:40:00-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 23ms',
+    '2026-11-27T19:40:01-05:00 WARN pedidos réplica 9 sin conexión a la base de datos',
+    '2026-11-27T19:40:02-05:00 ERROR pedidos POST /api/v1/pedidos 503 2003ms',
+    '2026-11-27T19:40:03-05:00 WARN pedidos GET /api/v1/pedidos/59530 403 12ms',
+    '2026-11-27T19:40:04-05:00 WARN pedidos réplica 10 sin conexión a la base de datos',
+    '2026-11-27T19:40:05-05:00 ERROR pedidos GET /api/v1/pedidos 503 2001ms',
+    '2026-11-27T19:40:06-05:00 INFO pedidos POST /api/v1/pedidos 201 95ms',
+    '2026-11-27T19:40:07-05:00 INFO pedidos GET /api/v1/pedidos 200 38ms',
+    '2026-11-27T19:40:08-05:00 INFO pedidos GET /salud/lista 200 3ms',
+    '2026-11-27T19:40:09-05:00 INFO pedidos GET /api/v1/pedidos/59521 200 19ms'
+  ];
+  const METODOS=['GET','POST','PUT','PATCH','DELETE'];
+  // versión mínima de leer_linea: devuelve {pet:{estado,ms}|null} o null si no se pudo leer
+  function leer(t){
+    const p=t.trim().split(' ');
+    if(p.length<4)return null;
+    if(!['INFO','WARN','ERROR'].includes(p[1]))return null;
+    if(METODOS.includes(p[3])){
+      const estado=parseInt(p[5],10),ms=parseInt(p[6],10);
+      if(isNaN(estado)||isNaN(ms))return null;
+      return {pet:{estado:estado,ms:ms}};
+    }
+    return {pet:null};
+  }
+  const LINEAS=TEXTO.map(leer);
+  let k=0,corriendo=false,ult=0,cor=null;
+  const corta=t=>t.replace(/^2026-11-27T(\d\d:\d\d:\d\d)-05:00 (\w+) pedidos /,'$1 $2 ').replace('/api/v1/pedidos','…/pedidos').replace('sin conexión a la base de datos','sin conexión…');
+  function calcular(){
+    const est=+$('#r7l2-est').value,umb=+$('#r7l2-umb').value,mp=$('#r7l2-map').value,con=$('#r7l2-con').value;
+    const limite=con==='next'?1:(con==='take3'?3:Infinity);
+    const filas=[],salidas=[];
+    let examinadas=0,parar=false;
+    for(let i=0;i<TEXTO.length;i++){
+      const f={i:i,txt:TEXTO[i],visto:!parar};
+      if(parar){f.visto=false;filas.push(f);continue;}
+      examinadas++;
+      const L=LINEAS[i];
+      f.lee=!!L;
+      if(!L){filas.push(f);continue;}
+      f.pet=!!L.pet;
+      if(!L.pet){filas.push(f);continue;}
+      const {estado,ms}=L.pet;
+      f.est=est?(estado>=est):null;
+      if(est&&!f.est){filas.push(f);continue;}
+      f.dur=umb?(ms>umb):null;
+      if(umb&&!f.dur){filas.push(f);continue;}
+      f.val=mp==='ms'?ms:(mp==='estado'?estado:[estado,ms]);
+      f.sale=true;salidas.push(f.val);
+      filas.push(f);
+      if(salidas.length>=limite)parar=true;
+    }
+    return {filas:filas,salidas:salidas,examinadas:examinadas,mp:mp,con:con,est:est,umb:umb};
+  }
+  const fmtv=v=>Array.isArray(v)?'('+v[0]+', '+v[1]+')':String(v);
+  function resultado(c){
+    const s=c.salidas,num=c.mp!=='nada';
+    switch(c.con){
+      case 'collect':case 'take3':return '['+s.map(fmtv).join(', ')+']';
+      case 'count':return String(s.length);
+      case 'sum':return num?String(s.reduce((a,b)=>a+b,0)):null;
+      case 'max':return num?(s.length?'Some('+Math.max.apply(null,s)+')':'None'):null;
+      case 'next':return s.length?'Some('+fmtv(s[0])+')':'None';
+    }
+  }
+  function codigo(c){
+    let t='texto.lines()\n    .filter_map(|l| leer_linea(l).ok())\n    .filter_map(|l| match l.evento {\n        Evento::Peticion { estado, ms, .. } => Some((estado, ms)),\n        Evento::Mensaje(_) => None,\n    })';
+    if(c.est)t+='\n    .filter(|(estado, _)| *estado >= '+c.est+')';
+    if(c.umb)t+='\n    .filter(|(_, ms)| *ms > '+c.umb+')';
+    if(c.mp==='ms')t+='\n    .map(|(_, ms)| ms)';
+    if(c.mp==='estado')t+='\n    .map(|(estado, _)| estado)';
+    t+='\n    '+{collect:'.collect::<Vec<_>>()',sum:(c.mp==='estado'?'.sum::<u16>()':'.sum::<u32>()'),count:'.count()',max:'.max()',next:'.next()',take3:'.take(3).collect::<Vec<_>>()'}[c.con];
+    return t;
+  }
+  function pintar(){
+    const c=calcular(),total=c.examinadas;
+    if(k>total)k=total;
+    $('#r7l2-umb-v').textContent=c.umb?'ms > '+c.umb:'sin filtro';
+    $('#r7l2-cod').textContent=codigo(c);
+    let h='';
+    c.filas.forEach((f,i)=>{
+      const mostrar=f.visto&&i<k;
+      const celda=(v,si,no,na)=>v===undefined?'<td class="r7l2-na"> </td>':(v===null?'<td class="r7l2-na">–</td>':(v?'<td class="r7l2-si">'+si+'</td>':'<td class="r7l2-no">'+no+'</td>'));
+      let cl='';
+      if(!f.visto)cl='r7l2-fuera';else if(!mostrar)cl='r7l2-fuera';
+      if(mostrar&&f.sale)cl+=' r7l2-sale';
+      if(mostrar&&i===k-1&&k<total)cl+=' r7l2-actual';
+      if(mostrar){
+        h+='<tr class="'+cl+'"><td>'+(i+1)+'</td><td>'+corta(f.txt).replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</td>'+celda(f.lee,'sí','ilegible')+celda(f.pet,'sí','mensaje')+celda(f.est,'sí','no')+celda(f.dur,'sí','no')+'<td>'+(f.sale?'→ '+fmtv(f.val):'')+'</td></tr>';
+      }else{
+        h+='<tr class="'+cl+'"><td>'+(i+1)+'</td><td>'+corta(f.txt).replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</td><td class="r7l2-na" colspan="5">'+(f.visto?'esperando…':'no examinada: la tubería ya se detuvo')+'</td></tr>';
+      }
+    });
+    $('#r7l2-cuerpo').innerHTML=h;
+    // resultado: solo cuando se examinó todo lo que hacía falta
+    const listo=k>=total;
+    const res=resultado(c);
+    const parciales=c.filas.filter((f,i)=>f.visto&&i<k&&f.sale).length;
+    $('#r7l2-d-res').textContent=listo?(res===null?'no compila':res):'…';
+    $('#r7l2-d-exa').textContent=k+' de '+TEXTO.length;
+    let s;
+    if(!listo)s='Se han examinado '+k+' líneas y han salido '+parciales+' valores. El consumidor sigue pidiendo el siguiente elemento con next().';
+    else if(res===null)s='Una suma o un máximo necesitan números: con «sin map» los elementos son pares (estado, duración), y el compilador de Rust lo rechazaría. Elige map a duración o a estado.';
+    else{
+      s='Resultado: '+res+'. ';
+      s+=total<TEXTO.length?'La tubería examinó solo '+total+' de las '+TEXTO.length+' líneas: '+(c.con==='next'?'next()':'take(3)')+' se detiene en cuanto tiene lo que pidió, y el resto del archivo ni se mira.':'Los consumidores collect, sum, count y max recorren todo el archivo, y cada línea cruza todas las etapas antes de pedir la siguiente.';
+    }
+    $('#r7l2-out').textContent=s;
+    $('#r7l2-paso').disabled=k>=total;
+    const pl=$('#r7l2-play');pl.textContent=corriendo?'Pausa':'Iniciar';pl.setAttribute('aria-pressed',corriendo?'true':'false');pl.disabled=k>=total&&!corriendo;
+  }
+  function recalcular(){corriendo=false;k=Infinity;pintar();}
+  function bucle(t){
+    if(!corriendo)return;
+    if(!ult)ult=t;
+    if(t-ult>=450){ult=t;k++;if(k>=calcular().examinadas)corriendo=false;pintar();}
+    if(corriendo)requestAnimationFrame(bucle);
+  }
+  ['#r7l2-est','#r7l2-map','#r7l2-con'].forEach(id=>$(id).addEventListener('change',recalcular));
+  $('#r7l2-umb').addEventListener('input',recalcular);
+  $('#r7l2-paso').addEventListener('click',()=>{corriendo=false;k++;pintar();});
+  $('#r7l2-play').addEventListener('click',()=>{
+    if(corriendo){corriendo=false;pintar();return;}
+    if(k>=calcular().examinadas)k=0;
+    corriendo=true;ult=0;pintar();requestAnimationFrame(bucle);
+  });
+  $('#r7l2-rein').addEventListener('click',()=>{corriendo=false;k=0;pintar();});
+  recalcular();
+})();
+</script>
+</body>
+</html>

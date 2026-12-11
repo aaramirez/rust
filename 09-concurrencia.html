@@ -1,0 +1,890 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Concurrencia sin miedo · Rust · Rust</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="concurrencia">
+<header class="topbar"><a class="brand" href="index.html"><b>Rust</b></a><span class="eyebrow">Curso visual e interactivo · Desarrollo de software</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 09 DE 11</span><h1>Concurrencia sin miedo</h1><p class="lede">El analizador de Gonzalo Zambrano lee el registro completo de la noche del incidente INC-118, 180.096 líneas, con un solo hilo, y el computador tiene ocho. Repartir el trabajo suena fácil y en la mayoría de los lenguajes es donde nacen los errores más difíciles de encontrar: dos hilos que tocan el mismo dato y un resultado que cambia de una corrida a otra. Este capítulo muestra cómo Rust convierte esos errores en mensajes del compilador: hilos con `std::thread`, los rasgos `Send` y `Sync`, `Arc` y `Mutex`, canales, Rayon para repartir el registro entre núcleos y `async`/`await` con Tokio. Al final el análisis baja de unos 25 ms a unos 7 ms, con el mismo resultado.</p></header>
+<section><h2>Hilos con <code>std::thread</code> y closures con <code>move</code></h2><div class="prose"><p>Gonzalo Zambrano, el ingeniero de plataforma de Tienda Ejemplo, ya tiene un analizador que lee una línea de registro y la convierte en un tipo. Lo corre sobre el archivo completo de la noche de Black Friday, <code>pedidos-2026-11-27.log</code>: 180.096 líneas, unos 12 MB, y el análisis tarda unos 25 ms en modo <i>release</i>. Es poco, pero el registro de todo un mes de noches como esa sería unas treinta veces más grande, y su computador tiene ocho hilos de ejecución y usa uno. La idea es repartir las líneas entre varios hilos y juntar los resultados. Aquí empieza lo peligroso, y por eso el capítulo se llama «concurrencia sin miedo»: en Rust el miedo se lo lleva el compilador.</p></div><div class="analogia"><b>Imagínalo así</b><p>Imagina un cuaderno de cuentas sobre una mesa y cuatro cajeros que anotan en él a la vez. Dos de ellos leen «total: 10», cada uno suma su venta de 1 y escribe «11». Se vendieron 2 y el cuaderno dice 11, no 12: una venta se perdió y nadie lo notó. Lo mismo ocurre en un programa cuando dos hilos tocan el mismo dato sin ponerse de acuerdo. La solución humana es una de tres: cada cajero lleva su propio cuaderno y se suman al final, hay un solo cuaderno con un candado que usa uno a la vez, o los cajeros se pasan las cuentas por una ventanilla. Rust ofrece las tres, y no deja escribir nada que no sea una de ellas.</p></div><div class="prose"><p>Un <b>hilo</b> (<i>thread</i>) es una línea de ejecución dentro de un programa: todos los hilos comparten la memoria del programa, y el sistema operativo los reparte entre los núcleos del procesador (el detalle por dentro está en <a href="https://aaramirez.github.io/sistemas-operativos/04-hilos.html" target="_blank" rel="noopener">Sistemas operativos, capítulo 4</a>). Lo que el cuaderno de la analogía llama «un dato que dos tocan a la vez» se llama <b>carrera de datos</b> (<i>data race</i>): dos hilos acceden a la misma memoria en el mismo momento, al menos uno escribe y no hay nada que los ordene. El resultado depende de quién llegue primero y cambia de una corrida a otra, así que el error aparece «a veces» y casi nunca cuando lo buscas.</p></div><figure class="fig fig-flujo" id="09-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:740px" role="img" aria-label="Una carrera de datos paso a paso. Dos hilos suman 1 a un contador compartido que vale 10; cada suma son tres pasos: leer, sumar y escribir. A la izquierda, el orden afortunado: el hilo A termina antes de que B empiece y el contador queda en 12. A la derecha, el orden con mala suerte: A y B leen 10, los dos escriben 11 y se pierde una suma, y el contador queda en 11.">
+<defs>
+<marker id="f09d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f09d1-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f09d1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f09d1-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f09d1-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<rect x="20" y="14" width="420" height="34" rx="8" class="caja" />
+<text x="230" y="36" class="t t-b" text-anchor="middle" >Orden afortunado</text>
+<rect x="40" y="62" width="100" height="28" rx="8" class="c-red" />
+<text x="90.0" y="80.0" class="t t-s" text-anchor="middle" >Hilo A</text>
+<path d="M90 90L90 340" class="vida"/>
+<rect x="180" y="62" width="100" height="28" rx="8" class="c-tra" />
+<text x="230.0" y="80.0" class="t t-s" text-anchor="middle" >contador</text>
+<path d="M230 90L230 340" class="vida"/>
+<rect x="320" y="62" width="100" height="28" rx="8" class="c-red" />
+<text x="370.0" y="80.0" class="t t-s" text-anchor="middle" >Hilo B</text>
+<path d="M370 90L370 340" class="vida"/>
+<text x="230" y="110" class="t t-b t-mono" text-anchor="middle" >10</text>
+<rect x="32" y="126" width="116" height="28" rx="8" class="caja" />
+<text x="90.0" y="144.0" class="t t-s t-mono" text-anchor="middle" >lee 10</text>
+<path d="M226 140L148 140" class="ln s-red" marker-end="url(#f09d1-r)" style="stroke-width:1.5"/>
+<rect x="32" y="172" width="116" height="28" rx="8" class="c-fis" />
+<text x="90.0" y="190.0" class="t t-s t-mono" text-anchor="middle" >escribe 11</text>
+<path d="M148 186L226 186" class="ln s-fis" marker-end="url(#f09d1-a)" style="stroke-width:1.5"/>
+<text x="230" y="176" class="t t-b t-mono" text-anchor="middle" >11</text>
+<rect x="312" y="218" width="116" height="28" rx="8" class="caja" />
+<text x="370.0" y="236.0" class="t t-s t-mono" text-anchor="middle" >lee 11</text>
+<path d="M234 232L312 232" class="ln s-red" marker-end="url(#f09d1-r)" style="stroke-width:1.5"/>
+<rect x="312" y="264" width="116" height="28" rx="8" class="c-fis" />
+<text x="370.0" y="282.0" class="t t-s t-mono" text-anchor="middle" >escribe 12</text>
+<path d="M312 278L234 278" class="ln s-fis" marker-end="url(#f09d1-a)" style="stroke-width:1.5"/>
+<text x="230" y="268" class="t t-b t-mono" text-anchor="middle" >12</text>
+<rect x="60" y="352" width="340" height="40" rx="8" class="c-enl" />
+<text x="230.0" y="376.0" class="t t-b" text-anchor="middle" >Resultado: 12  (correcto)</text>
+<rect x="460" y="14" width="420" height="34" rx="8" class="caja" />
+<text x="670" y="36" class="t t-b" text-anchor="middle" >Orden con mala suerte</text>
+<rect x="480" y="62" width="100" height="28" rx="8" class="c-red" />
+<text x="530.0" y="80.0" class="t t-s" text-anchor="middle" >Hilo A</text>
+<path d="M530 90L530 340" class="vida"/>
+<rect x="620" y="62" width="100" height="28" rx="8" class="c-tra" />
+<text x="670.0" y="80.0" class="t t-s" text-anchor="middle" >contador</text>
+<path d="M670 90L670 340" class="vida"/>
+<rect x="760" y="62" width="100" height="28" rx="8" class="c-red" />
+<text x="810.0" y="80.0" class="t t-s" text-anchor="middle" >Hilo B</text>
+<path d="M810 90L810 340" class="vida"/>
+<text x="670" y="110" class="t t-b t-mono" text-anchor="middle" >10</text>
+<rect x="472" y="126" width="116" height="28" rx="8" class="caja" />
+<text x="530.0" y="144.0" class="t t-s t-mono" text-anchor="middle" >lee 10</text>
+<path d="M666 140L588 140" class="ln s-red" marker-end="url(#f09d1-r)" style="stroke-width:1.5"/>
+<rect x="752" y="172" width="116" height="28" rx="8" class="caja" />
+<text x="810.0" y="190.0" class="t t-s t-mono" text-anchor="middle" >lee 10</text>
+<path d="M674 186L752 186" class="ln s-red" marker-end="url(#f09d1-r)" style="stroke-width:1.5"/>
+<rect x="472" y="218" width="116" height="28" rx="8" class="c-fis" />
+<text x="530.0" y="236.0" class="t t-s t-mono" text-anchor="middle" >escribe 11</text>
+<path d="M588 232L666 232" class="ln s-fis" marker-end="url(#f09d1-a)" style="stroke-width:1.5"/>
+<text x="670" y="222" class="t t-b t-mono k-warm" text-anchor="middle" >11</text>
+<rect x="752" y="264" width="116" height="28" rx="8" class="c-fis" />
+<text x="810.0" y="282.0" class="t t-s t-mono" text-anchor="middle" >escribe 11</text>
+<path d="M752 278L674 278" class="ln s-fis" marker-end="url(#f09d1-a)" style="stroke-width:1.5"/>
+<text x="670" y="268" class="t t-b t-mono k-warm" text-anchor="middle" >11</text>
+<rect x="500" y="352" width="340" height="40" rx="8" class="c-apl" />
+<text x="670.0" y="376.0" class="t t-b" text-anchor="middle" >Resultado: 11  (se perdió una suma)</text>
+<text x="450" y="418" class="t t-s t-m" text-anchor="middle" >Las dos columnas ejecutan las mismas líneas. Lo que cambia es el orden en que se intercalan los pasos.</text>
+<text x="450" y="434" class="t t-s k-warm" text-anchor="middle" >Rust rechaza, al compilar, el programa que permite la columna de la derecha.</text>
+</svg></div><figcaption><b>Una carrera de datos, paso a paso.</b> Dos hilos suman 1 a un contador compartido que vale 10. Cada suma son tres pasos: leer, sumar, escribir. A la izquierda, el orden afortunado: el hilo A termina antes de que B empiece y el contador queda en 12. A la derecha, el orden con mala suerte: A y B leen 10, los dos escriben 11 y se pierde una suma. El error no está en ninguna línea: está en cómo se intercalan los pasos. Rust rechaza el programa que permite esta segunda columna.</figcaption></figure><div class="prose"><p>En Rust, un hilo se crea con <code>std::thread::spawn</code>, que recibe un <b>closure</b> (<i>closure</i>, una función sin nombre que captura variables de su entorno) y devuelve un <code>JoinHandle</code> (<i>handle</i>, el «manejador» con el que luego esperas al hilo):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">use std::thread;</span>
+<span class="ln"></span>
+<span class="ln">let hilo = thread::spawn(|| {</span>
+<span class="ln">    println!("hola desde otro hilo");</span>
+<span class="ln">});</span>
+<span class="ln">hilo.join().unwrap();</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El hilo arranca de inmediato; <code>join</code> es la forma de esperarlo. Cuando termina, <code>join</code> devuelve un <code>Result</code>: <code>Ok</code> con lo que el closure retornó, o <code>Err</code> si el hilo entró en pánico (<i>panic</i>, la falla que aborta ese hilo). Un pánico en un hilo no tumba a <code>main</code>: lo recibe quien llame a <code>join</code>. (En un ejemplo corto, <code>unwrap</code> es aceptable; en el proyecto del curso se usa <code>?</code> con un mensaje, como en <code>cap09_hilos</code>.)</p><p>Ahora algo que en otros lenguajes pasa sin avisar. Gonzalo quiere contar con cuatro hilos y escribe lo más natural:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let mut contador = 0;</span>
+<span class="ln">let mut hilos = Vec::new();</span>
+<span class="ln">for _ in 0..4 {</span>
+<span class="ln">    hilos.push(thread::spawn(|| {</span>
+<span class="ln">        for _ in 0..1000 {</span>
+<span class="ln">            contador += 1;</span>
+<span class="ln">        }</span>
+<span class="ln">    }));</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>No compila. El compilador dice, abreviado, esto:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0373]: closure may outlive the current function, but it borrows `contador`,</span>
+<span class="ln">              which is owned by the current function</span>
+<span class="ln"> 7 |         hilos.push(thread::spawn(|| {</span>
+<span class="ln">   |                                  ^^ may outlive borrowed value `contador`</span>
+<span class="ln"> 9 |                 contador += 1;</span>
+<span class="ln">   |                 -------- `contador` is borrowed here</span>
+<span class="ln">help: to force the closure to take ownership of `contador` (and any other</span>
+<span class="ln">      referenced variables), use the `move` keyword</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El mensaje trae una idea del capítulo 5 aplicada a los hilos. El closure <b>toma prestado</b> <code>contador</code> (un préstamo, <i>borrow</i>), pero nadie sabe cuánto va a vivir el hilo: podría seguir corriendo cuando la función que creó <code>contador</code> ya terminó y lo liberó. Por eso <code>thread::spawn</code> exige que lo que se le entrega no tome nada prestado de afuera: su firma pide <code>F: FnOnce() -&gt; T + Send + 'static</code>. La anotación <code>'static</code> es un lifetime (explicado en el <a href="https://aaramirez.github.io/rust/05-prestamos-y-lifetimes.html" target="_blank" rel="noopener">capítulo 5</a>) que dice «no depende de nada que pueda desaparecer». El compilador sugiere la salida: <code>move</code>.</p><p>Un closure <code>move</code> no presta: <b>se lleva</b> (mueve) las variables que usa, y desde ese momento son suyas. Es la regla de ownership del <a href="https://aaramirez.github.io/rust/04-ownership.html" target="_blank" rel="noopener">capítulo 4</a>, igual que al pasar un valor a una función:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let copia = texto.clone();</span>
+<span class="ln">let hilo = thread::spawn(move || analizar(&amp;copia)); // el hilo se lleva `copia`</span>
+<span class="ln">let resumen = hilo.join().map_err(|_| "el hilo entró en pánico")?;</span>
+<span class="ln">// aquí `copia` ya no existe para `main`: es del hilo</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con <code>move</code>, el ejemplo del contador <b>sí compila</b>, y ahí hay una sorpresa honesta: los cuatro hilos imprimen 1000 y ninguno suma al contador de <code>main</code>. Un <code>i32</code> se <i>copia</i> en vez de moverse (es <code>Copy</code>, del capítulo 4), así que cada hilo recibió su propio contador. El compilador aceptó el programa porque no hay carrera de datos: no hay datos compartidos. Lo que Gonzalo quería (un solo total) todavía no está. Los apartados que siguen enseñan las tres maneras de lograrlo.</p><p>Antes, un segundo modo de lanzar hilos que evita copiar: <code>thread::scope</code> (estable desde Rust 1.63, agosto de 2022). Un <i>scope</i> garantiza que todos los hilos que se lanzan adentro terminan <b>antes</b> de que la función siga, y por eso pueden tomar prestado sin <code>'static</code>. Es la forma natural de repartir el registro sin copiarlo, y es lo que usa <code>cap09_hilos</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let partes = trozos(&amp;texto, 4); // cuatro &amp;str que terminan en un salto de línea</span>
+<span class="ln">let resumen = thread::scope(|s| -&gt; Result&lt;Resumen, Box&lt;dyn Error&gt;&gt; {</span>
+<span class="ln">    let manejadores: Vec&lt;_&gt; = partes.iter().map(|p| s.spawn(|| analizar(p))).collect();</span>
+<span class="ln">    let mut total = Resumen::default();</span>
+<span class="ln">    for m in manejadores {</span>
+<span class="ln">        total = total.unir(m.join().map_err(|_| "un hilo entró en pánico")?);</span>
+<span class="ln">    }</span>
+<span class="ln">    Ok(total)</span>
+<span class="ln">})?;</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada hilo analiza su trozo y devuelve un <code>Resumen</code>; el hilo principal los une con <code>Resumen::unir</code>, el método que Gonzalo puso en <code>lib.rs</code> pensando justo en esto. No hay candados y no hay carreras: cada hilo lee su trozo y produce su propio resultado.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Lanza hilos y repártele el registro</h3></div><p>Necesitas Rust y el proyecto <code>analizador-rs</code> (<a href="https://aaramirez.github.io/rust/03-herramientas.html" target="_blank" rel="noopener">cómo instalarlo y descomprimirlo, capítulo 3</a>; el zip está en <a href="https://aaramirez.github.io/rust/analizador-rs.zip" target="_blank" rel="noopener">analizador-rs.zip</a>). Desde la raíz del proyecto:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap09_hilos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --release --example cap09_hilos -- registros/muestra.log 3</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --release --example cap09_hilos -- registros/muestra.log 100</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre la primera línea y mira el resumen: es el de siempre (12 líneas, 10 peticiones).</span></li><li><span>Corre la segunda con 3 hilos y la tercera con 100. Mira cuántos hilos dice que usó.</span></li><li><span>Abre <code>examples/cap09_hilos.rs</code>, quita la palabra <code>move</code> de la primera parte y corre otra vez.</span></li></ol><p><b>Qué observar:</b> el resumen es idéntico con 1, 3 o 100 hilos pedidos: repartir no cambia el resultado. Con 100 hilos sobre 12 líneas, el programa dice <code>12 hilos</code>: la función <code>trozos</code> nunca deja un trozo vacío. Sin <code>move</code>, el compilador responde con <code>error[E0373]</code> y la ayuda «use the <code>move</code> keyword», el mismo mensaje de arriba.</p></div></section>
+<section><h2><code>Send</code> y <code>Sync</code>: lo que puede cruzar entre hilos</h2><div class="prose"><p>Si Rust rechaza el contador compartido, ¿cómo sabe qué sí es seguro compartir? No lo sabe por magia: lo sabe por dos rasgos (<i>traits</i>, el capítulo 7) que el compilador pega solo a cada tipo, <b><code>Send</code></b> y <b><code>Sync</code></b>. Son rasgos sin métodos: marcan una propiedad.</p><ul><li>Un tipo es <b><code>Send</code></b> (<i>Send</i>, «se puede enviar») si su valor se puede <b>mover</b> a otro hilo. Un <code>String</code>, un <code>i32</code> o un <code>Vec&lt;String&gt;</code> lo son: al mover el dueño, el hilo viejo ya no lo toca.</li><li>Un tipo es <b><code>Sync</code></b> (<i>Sync</i>, «se puede compartir») si una <b>referencia compartida</b> <code>&amp;T</code> se puede usar desde varios hilos a la vez. La definición exacta es una frase: <code>T</code> es <code>Sync</code> si <code>&amp;T</code> es <code>Send</code>.</li></ul><p>El compilador los calcula solos (se llaman <i>auto traits</i>): una <code>struct</code> es <code>Send</code> si todos sus campos lo son. Los casos que importan son los que <b>no</b> lo son, y cada uno protege de un error real:</p><ul><li><code>Rc&lt;T&gt;</code> (el contador de referencias del capítulo 5) <b>no es <code>Send</code></b>: su contador se actualiza sin ninguna protección, y dos hilos que lo cambien a la vez lo dejarían mal, liberando el valor demasiado pronto o nunca. Para hilos existe <code>Arc</code>, que cuenta con operaciones <b>atómicas</b> (<i>atomic</i>: indivisibles, nadie ve una a medias).</li><li><code>RefCell&lt;T&gt;</code> (el préstamo comprobado al ejecutar, del capítulo 5) <b>no es <code>Sync</code></b>: su revisión de préstamos tampoco es atómica.</li><li>Los <b>punteros crudos</b> (<code>*const T</code>, <code>*mut T</code>, de los que habla el <a href="https://aaramirez.github.io/rust/11-unsafe-y-ffi.html" target="_blank" rel="noopener">capítulo 11</a>) no son ni <code>Send</code> ni <code>Sync</code>: el compilador no sabe nada de a qué apuntan.</li></ul></div><figure class="fig fig-comparacion" id="09-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:740px" role="img" aria-label="Qué cruza entre hilos y qué no. Una tabla con dos columnas, Send (se puede mover a otro hilo) y Sync (se puede compartir una referencia). i32, String y Vec de String son Send y Sync. Arc de T es Send y Sync cuando T lo es; Mutex de T lo es cuando T es Send. Rc de T no es ni Send ni Sync. RefCell de T es Send pero no Sync. Un puntero crudo no es ni Send ni Sync. A la derecha, la firma de thread::spawn, que exige Send y que no tome nada prestado: el filtro por el que pasa todo lo que se lleva un hilo.">
+<defs>
+<marker id="f09d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f09d2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f09d2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f09d2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f09d2-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="30" y="30" class="t t-xs t-m" text-anchor="start" >TIPO</text>
+<text x="380" y="30" class="t t-b" text-anchor="middle" >Send</text>
+<text x="380" y="46" class="t t-xs t-m" text-anchor="middle" >mover a otro hilo</text>
+<text x="490" y="30" class="t t-b" text-anchor="middle" >Sync</text>
+<text x="490" y="46" class="t t-xs t-m" text-anchor="middle" >compartir &amp;T</text>
+<rect x="20" y="62" width="530" height="40" rx="8" class="caja" />
+<text x="34" y="81" class="t t-s t-mono" text-anchor="start" >i32</text>
+<rect x="352" y="69" width="56" height="26" rx="13" class="c-enl" />
+<text x="380" y="87" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="462" y="69" width="56" height="26" rx="13" class="c-enl" />
+<text x="490" y="87" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="20" y="110" width="530" height="40" rx="8" class="caja" />
+<text x="34" y="129" class="t t-s t-mono" text-anchor="start" >String, Vec&lt;String&gt;</text>
+<rect x="352" y="117" width="56" height="26" rx="13" class="c-enl" />
+<text x="380" y="135" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="462" y="117" width="56" height="26" rx="13" class="c-enl" />
+<text x="490" y="135" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="20" y="158" width="530" height="40" rx="8" class="caja" />
+<text x="34" y="177" class="t t-s t-mono" text-anchor="start" >Arc&lt;T&gt;</text>
+<text x="34" y="191" class="t t-xs t-m" text-anchor="start" >si T es Send y Sync</text>
+<rect x="352" y="165" width="56" height="26" rx="13" class="c-enl" />
+<text x="380" y="183" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="462" y="165" width="56" height="26" rx="13" class="c-enl" />
+<text x="490" y="183" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="20" y="206" width="530" height="40" rx="8" class="caja" />
+<text x="34" y="225" class="t t-s t-mono" text-anchor="start" >Mutex&lt;T&gt;</text>
+<text x="34" y="239" class="t t-xs t-m" text-anchor="start" >si T es Send</text>
+<rect x="352" y="213" width="56" height="26" rx="13" class="c-enl" />
+<text x="380" y="231" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="462" y="213" width="56" height="26" rx="13" class="c-enl" />
+<text x="490" y="231" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="20" y="254" width="530" height="40" rx="8" class="caja" />
+<text x="34" y="273" class="t t-s t-mono" text-anchor="start" >Rc&lt;T&gt;</text>
+<text x="34" y="287" class="t t-xs t-m" text-anchor="start" >su contador no es atómico</text>
+<rect x="352" y="261" width="56" height="26" rx="13" class="c-apl" />
+<text x="380" y="279" class="t t-b k-apl" text-anchor="middle" >no</text>
+<rect x="462" y="261" width="56" height="26" rx="13" class="c-apl" />
+<text x="490" y="279" class="t t-b k-apl" text-anchor="middle" >no</text>
+<rect x="20" y="302" width="530" height="40" rx="8" class="caja" />
+<text x="34" y="321" class="t t-s t-mono" text-anchor="start" >RefCell&lt;T&gt;</text>
+<text x="34" y="335" class="t t-xs t-m" text-anchor="start" >su préstamo no es atómico</text>
+<rect x="352" y="309" width="56" height="26" rx="13" class="c-enl" />
+<text x="380" y="327" class="t t-b k-enl" text-anchor="middle" >sí</text>
+<rect x="462" y="309" width="56" height="26" rx="13" class="c-apl" />
+<text x="490" y="327" class="t t-b k-apl" text-anchor="middle" >no</text>
+<rect x="20" y="350" width="530" height="40" rx="8" class="caja" />
+<text x="34" y="369" class="t t-s t-mono" text-anchor="start" >*mut T (puntero crudo)</text>
+<text x="34" y="383" class="t t-xs t-m" text-anchor="start" >no sabe a qué apunta</text>
+<rect x="352" y="357" width="56" height="26" rx="13" class="c-apl" />
+<text x="380" y="375" class="t t-b k-apl" text-anchor="middle" >no</text>
+<rect x="462" y="357" width="56" height="26" rx="13" class="c-apl" />
+<text x="490" y="375" class="t t-b k-apl" text-anchor="middle" >no</text>
+<rect x="590" y="62" width="290" height="150" rx="10" class="c-red" />
+<text x="605" y="86" class="t t-b t-mono k-red" text-anchor="start" >thread::spawn(f)</text>
+<text x="605" y="108" class="t t-s t-mono" text-anchor="start" >exige:</text>
+<text x="605" y="123" class="t t-s t-mono" text-anchor="start" >F: FnOnce() -&gt; T</text>
+<text x="605" y="138" class="t t-s t-mono" text-anchor="start" >+ Send</text>
+<text x="605" y="153" class="t t-s t-mono" text-anchor="start" >+ 'static</text>
+<text x="605" y="196" class="t t-xs t-m" text-anchor="start" >lo que el closure se lleva es Send</text>
+<path d="M590 137C570 137 570 137 552 137" class="ln s-red" marker-end="url(#f09d2-b)" style="stroke-width:1.5" fill="none"/>
+<rect x="590" y="230" width="290" height="120" rx="10" class="caja" />
+<text x="605" y="254" class="t t-b" text-anchor="start" >Qué pasa con cada tipo</text>
+<text x="605" y="276" class="t t-s" text-anchor="start" >sí: el hilo se lo lleva y compila.</text>
+<text x="605" y="291" class="t t-s" text-anchor="start" >no: error[E0277] «cannot be sent</text>
+<text x="605" y="306" class="t t-s" text-anchor="start" >between threads safely».</text>
+<text x="605" y="336" class="t t-s t-m" text-anchor="start" >Lo calcula el compilador solo.</text>
+<rect x="20" y="416" width="860" height="34" rx="8" class="caja" />
+<text x="450" y="438" class="t t-s t-m" text-anchor="middle" >Una struct es Send si todos sus campos lo son. Quien lo promete a mano lo hace con unsafe impl (capítulo 11).</text>
+</svg></div><figcaption><b>Qué cruza entre hilos y qué no.</b> Una tabla de tipos con dos columnas, <code>Send</code> («se puede mover a otro hilo») y <code>Sync</code> («se puede compartir <code>&amp;T</code>»), y una marca verde o roja. <code>i32</code>, <code>String</code> y <code>Vec&lt;String&gt;</code>: las dos marcas verdes. <code>Arc&lt;T&gt;</code>: verdes cuando <code>T</code> es <code>Send</code> y <code>Sync</code>. <code>Mutex&lt;T&gt;</code>: verdes cuando <code>T</code> es <code>Send</code> (el candado es lo que lo vuelve seguro de compartir). <code>Rc&lt;T&gt;</code>: ninguna, su contador no es atómico. <code>RefCell&lt;T&gt;</code>: <code>Send</code> sí, <code>Sync</code> no. Puntero crudo: ninguna. A la derecha, la firma de <code>thread::spawn</code> con su requisito <code>F: Send + 'static</code>, que es el filtro por el que pasa todo lo que se lleva un hilo.</figcaption></figure><div class="prose"><p>El filtro está en la firma de <code>spawn</code>, que exige <code>F: Send</code>: todo lo que el closure se lleve tiene que ser <code>Send</code>. Si Gonzalo probara <code>Rc</code> para repartir el contador, vería esto:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">error[E0277]: `Rc&lt;std::sync::Mutex&lt;i32&gt;&gt;` cannot be sent between threads safely</span>
+<span class="ln"> 10 |         hilos.push(thread::spawn(move || {</span>
+<span class="ln">    |                    ------------- ^------ within this closure</span>
+<span class="ln">    |                    required by a bound introduced by this call</span>
+<span class="ln">    = help: within this closure, the trait `Send` is not implemented for `Rc&lt;std::sync::Mutex&lt;i32&gt;&gt;`</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Esa es la promesa del título: <b>no escribes</b> <code>unsafe</code>, no usas ninguna anotación, y el sistema de tipos sigue la pista de cada valor que cruza una frontera de hilo. Es un error de compilación, no uno que aparece a las tres de la mañana. (Un matiz: los <code>Send</code> y <code>Sync</code> son marcas que pone el compilador, o que alguien pone a mano con <code>unsafe impl</code> cuando escribe una abstracción de bajo nivel y garantiza que es correcta; ese camino se ve en el capítulo 11.)</p></div></section>
+<section><h2>Estado compartido con <code>Arc</code> y <code>Mutex</code></h2><div class="prose"><p>Volvamos al cuaderno de cuentas con un solo candado. Para que cuatro hilos escriban en el mismo dato hacen falta dos piezas, y cada una resuelve un problema distinto.</p><p><b><code>Mutex&lt;T&gt;</code></b> (<i>mutex</i>, de <i>mutual exclusion</i>, exclusión mutua) es un candado que <b>contiene</b> el dato. Se pide con <code>lock()</code>, que espera si otro hilo lo tiene, y devuelve una <b>guardia</b> (<i>guard</i>): un valor que da acceso al dato y que, al salir de alcance, suelta el candado solo. Es el <b>RAII</b> (<i>Resource Acquisition Is Initialization</i>, el recurso se libera al salir de alcance) del capítulo 4 aplicado a un candado. La diferencia con otros lenguajes es de diseño: en C o Java el candado y el dato son dos cosas separadas y olvidar pedir el candado compila sin problemas; en Rust el dato <b>está dentro</b> del <code>Mutex</code>, y no hay manera de llegar a él sin pasar por <code>lock()</code>.</p><p><b><code>Arc&lt;T&gt;</code></b> (<i>Atomic Reference Counted</i>, contador de referencias atómico) permite que varios hilos sean <b>dueños</b> de un mismo valor. Es el primo seguro para hilos de <code>Rc</code>: cada <code>clone</code> suma uno al contador y no copia el dato, y el valor se libera cuando el último dueño desaparece. Como el <code>Arc</code> por sí solo solo da acceso de lectura (el compilador lo dice: «cannot assign to data in an <code>Arc</code>», <code>E0594</code>), se combina con el <code>Mutex</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let total = Arc::new(Mutex::new(Resumen::default()));</span>
+<span class="ln">let mut hilos = Vec::new();</span>
+<span class="ln">for parte in lineas.chunks(cuarto) {</span>
+<span class="ln">    let total = Arc::clone(&amp;total);        // un dueño más del mismo candado</span>
+<span class="ln">    let propias = parte.to_vec();          // cada hilo se lleva sus propias líneas</span>
+<span class="ln">    hilos.push(thread::spawn(move || -&gt; Result&lt;(), &amp;'static str&gt; {</span>
+<span class="ln">        let mut parcial = Resumen::default(); // el trabajo largo, FUERA del candado</span>
+<span class="ln">        for linea in &amp;propias {</span>
+<span class="ln">            parcial.agregar(&amp;leer_linea(linea));</span>
+<span class="ln">        }</span>
+<span class="ln">        let mut guardia = total.lock().map_err(|_| "mutex envenenado")?;</span>
+<span class="ln">        *guardia = std::mem::take(&amp;mut *guardia).unir(parcial);</span>
+<span class="ln">        Ok(())                             // aquí la guardia suelta el candado</span>
+<span class="ln">    }));</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-arquitectura" id="09-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:740px" role="img" aria-label="Arc de Mutex de T: tres dueños de un mismo candado. A la izquierda, tres hilos, cada uno con su propio Arc. Cada Arc apunta al mismo bloque del montículo, que tiene tres capas: el contador de dueños, que vale 3; el candado, cerrado por el hilo 2; y el dato, un Resumen. Solo el hilo 2, que tiene la guardia, llega al dato; los hilos 1 y 3 esperan en lock. Cuando un hilo termina suelta su Arc y el contador baja; con 0, el bloque se libera.">
+<defs>
+<marker id="f09d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f09d3-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f09d3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f09d3-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f09d3-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="30" y="30" class="t t-xs t-m" text-anchor="start" >PILAS DE LOS HILOS</text>
+<text x="470" y="30" class="t t-xs t-m" text-anchor="start" >MONTÍCULO (UN SOLO BLOQUE)</text>
+<rect x="20" y="60" width="250" height="76" rx="10" class="c-red" />
+<text x="34" y="82" class="t t-b k-red" text-anchor="start" >Hilo 1</text>
+<rect x="150" y="72" width="104" height="52" rx="8" class="caja" />
+<text x="202.0" y="94.5" class="t t-s t-mono" text-anchor="middle" >total:</text>
+<text x="202.0" y="109.5" class="t t-s t-mono" text-anchor="middle" >Arc&lt;Mutex&lt;…&gt;&gt;</text>
+<rect x="20" y="150" width="250" height="76" rx="10" class="c-red" />
+<text x="34" y="172" class="t t-b k-red" text-anchor="start" >Hilo 2</text>
+<rect x="150" y="162" width="104" height="52" rx="8" class="caja" />
+<text x="202.0" y="184.5" class="t t-s t-mono" text-anchor="middle" >total:</text>
+<text x="202.0" y="199.5" class="t t-s t-mono" text-anchor="middle" >Arc&lt;Mutex&lt;…&gt;&gt;</text>
+<rect x="20" y="240" width="250" height="76" rx="10" class="c-red" />
+<text x="34" y="262" class="t t-b k-red" text-anchor="start" >Hilo 3</text>
+<rect x="150" y="252" width="104" height="52" rx="8" class="caja" />
+<text x="202.0" y="274.5" class="t t-s t-mono" text-anchor="middle" >total:</text>
+<text x="202.0" y="289.5" class="t t-s t-mono" text-anchor="middle" >Arc&lt;Mutex&lt;…&gt;&gt;</text>
+<rect x="430" y="52" width="440" height="270" rx="12" class="c-tra" />
+<rect x="450" y="68" width="400" height="50" rx="8" class="caja" />
+<text x="650.0" y="89.5" class="t t-s" text-anchor="middle" >dueños (Arc): 3</text>
+<text x="650.0" y="104.5" class="t t-s" text-anchor="middle" >baja en uno cada vez que un hilo suelta su Arc</text>
+<rect x="450" y="130" width="400" height="70" rx="8" class="c-fis" />
+<text x="650.0" y="154.0" class="t t-s" text-anchor="middle" >candado (Mutex): CERRADO</text>
+<text x="650.0" y="169.0" class="t t-s" text-anchor="middle" >lo tiene el hilo 2 mediante su guardia</text>
+<text x="650.0" y="184.0" class="t t-s" text-anchor="middle" >los hilos 1 y 3 esperan en lock()</text>
+<rect x="450" y="212" width="400" height="96" rx="8" class="caja" />
+<text x="650.0" y="249.0" class="t t-s t-mono" text-anchor="middle" >dato: Resumen { lineas, peticiones, … }</text>
+<text x="650.0" y="264.0" class="t t-s t-mono" text-anchor="middle" >solo se llega a él a través de la guardia</text>
+<text x="650.0" y="279.0" class="t t-s t-mono" text-anchor="middle" >el hilo 2 hace: *guardia = … .unir(parcial)</text>
+<path d="M254 98C330 98 360 160 430 165" class="ln ln-d" marker-end="url(#f09d3-a)" style="stroke-dasharray:4 4" fill="none"/>
+<path d="M254 188C330 188 380 190 428 190" class="ln s-enl" marker-end="url(#f09d3-g)" style="stroke-width:2.2" fill="none"/>
+<path d="M254 278C330 278 360 220 430 215" class="ln ln-d" marker-end="url(#f09d3-a)" fill="none"/>
+<text x="330" y="90" class="t t-xs t-m" text-anchor="start" >espera</text>
+<text x="310" y="176" class="t t-xs k-enl" text-anchor="start" >guardia</text>
+<text x="330" y="292" class="t t-xs t-m" text-anchor="start" >espera</text>
+<rect x="20" y="340" width="860" height="44" rx="8" class="caja" />
+<text x="450" y="360" class="t t-s t-m" text-anchor="middle" >Al salir de alcance, la guardia suelta el candado sola (RAII). Cada hilo, al terminar, suelta su Arc; con 0 dueños el bloque se libera.</text>
+<text x="450" y="376" class="t t-s t-m" text-anchor="middle" >Sin pasar por lock() no hay manera de llegar al dato: el candado y el dato son una sola cosa.</text>
+</svg></div><figcaption><b><code>Arc&lt;Mutex&lt;T&gt;&gt;</code>: tres dueños de un mismo candado.</b> A la izquierda, tres hilos con su propio <code>Arc</code>. Cada uno es una flecha hacia el mismo bloque en el montículo. El bloque tiene tres capas: el contador de dueños (aquí 3), el candado (abierto o cerrado, y quién lo tiene) y el dato. Solo el hilo que tiene la guardia llega al dato; los otros esperan en <code>lock()</code>. Al terminar, cada hilo suelta su <code>Arc</code> y el contador baja. Cuando llega a 0, el bloque se libera.</figcaption></figure><div class="prose"><p>Dos detalles que ahorran dolor. Primero, <b>el candado se mantiene el menor tiempo posible</b>: el hilo hace su trabajo largo (analizar su trozo) fuera, y solo entra al candado para sumar el resultado. Si analizara con la guardia en la mano, los cuatro hilos harían cola y el programa correría con un solo hilo. Segundo, un <code>Mutex</code> se <b>envenena</b> (<i>poisoning</i>): si un hilo entra en pánico mientras tiene la guardia, el dato podría haber quedado a medias, y el siguiente <code>lock()</code> devuelve un <code>Err</code> para que no se use en silencio. Por eso el código de arriba maneja el resultado de <code>lock()</code> con <code>map_err</code> y <code>?</code> en lugar de <code>unwrap</code>.</p><p>Hay hermanos del <code>Mutex</code>. <code>RwLock&lt;T&gt;</code> permite <b>muchos lectores o un solo escritor</b>, la regla de préstamos del capítulo 5 aplicada en tiempo de ejecución. Los <b>atómicos</b> (<i>atomics</i>: <code>AtomicUsize</code>, <code>AtomicBool</code>) son tipos cuyas operaciones el procesador hace de una sola vez, y sirven cuando el dato es un solo número y el candado sobra: <code>fetch_add(1, Ordering::Relaxed)</code> suma sin candado. Y un aviso que el compilador <b>no</b> puede dar: un <code>Mutex</code> mal usado puede causar un <b>interbloqueo</b> (<i>deadlock</i>), dos hilos que se esperan el uno al otro para siempre, o un hilo que pide un candado que ya tiene. Rust impide las carreras de datos; no impide los interbloqueos. Cómo nacen y cómo se evitan está en <a href="https://aaramirez.github.io/sistemas-operativos/08-interbloqueos.html" target="_blank" rel="noopener">Sistemas operativos, capítulo 8</a>, y los candados mismos en el <a href="https://aaramirez.github.io/sistemas-operativos/06-sincronizacion.html" target="_blank" rel="noopener">capítulo 6</a> de ese curso.</p><p>Ahora sí, el laboratorio recorre el contador de Gonzalo versión por versión, con los mensajes reales del compilador:</p></div><div class="lab" id="09-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una carrera de datos que Rust rechaza: comparte un contador entre hilos y arréglalo paso a paso</h3></div><p class="hint">Recorre las cinco versiones del contador con los botones. En cada una verás el código, lo que responde el compilador (los mensajes son los reales de Rust 1.100.1, abreviando las rutas) y el resultado. Debajo, activa «Si el compilador lo dejara pasar» para ver, simulado, el intercalado de dos hilos que pierde una suma, y la versión con <code>Mutex</code>, donde los hilos entran de a uno. Lo simulado ilustra la idea: no es una medida de un programa real.</p><style>
+[id="09-lab-1"] .r9l1-vers{display:flex;flex-wrap:wrap;gap:6px}
+[id="09-lab-1"] .r9l1-vers button{font:600 .8rem var(--f-display);padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;min-height:36px}
+[id="09-lab-1"] .r9l1-vers button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--card)}
+[id="09-lab-1"] .r9l1-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+[id="09-lab-1"] .r9l1-caja{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;min-width:0}
+[id="09-lab-1"] .r9l1-rot{font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:4px}
+[id="09-lab-1"] pre.r9l1-pre{margin:0;font:500 .76rem/1.45 var(--f-mono);color:var(--ink);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere}
+[id="09-lab-1"] pre.r9l1-err{color:var(--warm)}
+[id="09-lab-1"] .r9l1-veredicto{display:inline-block;font:700 .82rem var(--f-display);padding:4px 10px;border-radius:999px;border:1.5px solid var(--line)}
+[id="09-lab-1"] .r9l1-veredicto.r9l1-mal{background:var(--warm-soft);border-color:var(--warm);color:var(--warm)}
+[id="09-lab-1"] .r9l1-veredicto.r9l1-bien{background:var(--good-soft);border-color:var(--good);color:var(--good)}
+[id="09-lab-1"] .r9l1-veredicto.r9l1-raro{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+[id="09-lab-1"] .r9l1-svg{width:100%;max-width:640px;display:block;height:auto;margin:0 auto;font-family:var(--f-display)}
+[id="09-lab-1"] .r9l1-svg text{fill:var(--ink);font-size:12px}
+[id="09-lab-1"] .r9l1-svg .r9l1-m{fill:var(--muted);font-size:11px}
+[id="09-lab-1"] .r9l1-svg .r9l1-mono{font-family:var(--f-mono)}
+[id="09-lab-1"] .r9l1-sim label{font:500 .85rem var(--f-display);display:inline-flex;gap:6px;align-items:center}
+[id="09-lab-1"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="r9l1-vers" id="r9l1-vers" role="group" aria-label="Versión del contador">
+  <button type="button" data-v="0" aria-pressed="true">1 · Sin más</button>
+  <button type="button" data-v="1" aria-pressed="false">2 · Con move</button>
+  <button type="button" data-v="2" aria-pressed="false">3 · Con Arc</button>
+  <button type="button" data-v="3" aria-pressed="false">4 · Rc y Mutex</button>
+  <button type="button" data-v="4" aria-pressed="false">5 · Arc y Mutex</button>
+</div>
+<div><span class="r9l1-veredicto" id="r9l1-ver"></span></div>
+<div class="r9l1-cols">
+  <div class="r9l1-caja"><span class="r9l1-rot">El código (cuatro hilos, 1.000 sumas cada uno)</span><pre class="r9l1-pre" id="r9l1-cod"></pre></div>
+  <div class="r9l1-caja"><span class="r9l1-rot">Lo que responde el compilador (Rust 1.100.1)</span><pre class="r9l1-pre" id="r9l1-msg"></pre></div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r9l1-por"></span></div>
+<div class="r9l1-sim">
+  <div class="opciones" id="r9l1-opc">
+    <label id="r9l1-lblpasar"><input type="checkbox" id="r9l1-pasar"> Si el compilador lo dejara pasar (simulado)</label>
+    <label id="r9l1-lblorden">Orden de los hilos
+      <select id="r9l1-orden" aria-label="Orden en que se intercalan los hilos">
+        <option value="mal" selected>Intercalado (mala suerte)</option>
+        <option value="bien">Uno tras otro (buena suerte)</option>
+      </select></label>
+  </div>
+  <div class="btns">
+    <button type="button" id="r9l1-paso">Paso</button>
+    <button type="button" id="r9l1-play" class="primary" aria-pressed="false">Iniciar</button>
+    <button type="button" id="r9l1-rein">Reiniciar</button>
+  </div>
+  <svg class="r9l1-svg" id="r9l1-svg" viewBox="0 0 640 250" role="img" aria-label="Los hilos y el dato compartido en cada paso de la simulación"></svg>
+  <div class="readout texto" aria-live="polite"><span id="r9l1-out"></span></div>
+</div></div><div class="prose"><p>Pruébalo con <code>cargo run --example cap09_compartido</code>: imprime <code>dueños del Arc al final: 1</code> (los cuatro hilos ya soltaron sus <code>Arc</code> y solo queda el de <code>main</code>) y el resumen de siempre. Si en ese archivo cambias <code>Arc</code> por <code>Rc</code> (con <code>use std::rc::Rc;</code>), el compilador responde <code>error[E0277]: Rc&lt;std::sync::Mutex&lt;Resumen&gt;&gt; cannot be sent between threads safely</code>: es el filtro <code>Send</code> de arriba, en tu propio archivo.</p></div></section>
+<section><h2>Canales con <code>mpsc</code></h2><div class="prose"><p>La tercera salida de la analogía: los cajeros no comparten cuaderno; se pasan las cuentas por una ventanilla. Un <b>canal</b> (<i>channel</i>) es una cola con dos extremos: uno que envía y otro que recibe. En la biblioteca estándar es <code>std::sync::mpsc</code>, de <i>multiple producer, single consumer</i>: muchos extremos de envío, <b>un solo</b> extremo de recepción.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">let (emisor, receptor) = mpsc::channel::&lt;(usize, Resumen)&gt;();</span>
+<span class="ln">for (numero, parte) in lineas.chunks(tamano).enumerate() {</span>
+<span class="ln">    let emisor = emisor.clone();           // cada productor, su extremo de envío</span>
+<span class="ln">    let propias = parte.to_vec();</span>
+<span class="ln">    thread::spawn(move || {</span>
+<span class="ln">        let mut parcial = Resumen::default();</span>
+<span class="ln">        for linea in &amp;propias {</span>
+<span class="ln">            parcial.agregar(&amp;leer_linea(linea));</span>
+<span class="ln">        }</span>
+<span class="ln">        let _ = emisor.send((numero, parcial)); // `send` MUEVE el valor al canal</span>
+<span class="ln">    });</span>
+<span class="ln">}</span>
+<span class="ln">drop(emisor);                               // sin esto, el `for` de abajo nunca termina</span>
+<span class="ln">for (numero, parcial) in receptor {         // bloquea hasta que llega algo</span>
+<span class="ln">    total = total.unir(parcial);</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><figure class="fig fig-flujo" id="09-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:740px" role="img" aria-label="Un canal mpsc. A la izquierda, tres hilos productores, cada uno con su Sender (clones del mismo). Cada uno analiza su trozo del registro y llama a send, que mueve el Resumen a la cola del centro. A la derecha, el hilo principal con el único Receiver recibe los resúmenes en el orden en que llegan. Cuando todos los Sender desaparecen, la cola se cierra y el bucle del receptor termina. El valor enviado ya no existe para quien lo envió.">
+<defs>
+<marker id="f09d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f09d4-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f09d4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f09d4-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f09d4-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="30" y="28" class="t t-xs t-m" text-anchor="start" >PRODUCTORES</text>
+<text x="380" y="28" class="t t-xs t-m" text-anchor="start" >CANAL (UNA COLA)</text>
+<text x="710" y="28" class="t t-xs t-m" text-anchor="start" >CONSUMIDOR</text>
+<rect x="20" y="50" width="240" height="70" rx="10" class="c-red" />
+<text x="34" y="72" class="t t-b k-red" text-anchor="start" >Hilo 1</text>
+<text x="34" y="90" class="t t-s" text-anchor="start" >analiza el trozo 1</text>
+<rect x="150" y="84" width="100" height="26" rx="8" class="caja" />
+<text x="200.0" y="101.0" class="t t-xs t-mono" text-anchor="middle" >Sender (clon)</text>
+<path d="M260 97C310 97 320 150 372 150" class="ln s-fis" marker-end="url(#f09d4-w)" style="stroke-width:1.8" fill="none"/>
+<rect x="20" y="135" width="240" height="70" rx="10" class="c-red" />
+<text x="34" y="157" class="t t-b k-red" text-anchor="start" >Hilo 2</text>
+<text x="34" y="175" class="t t-s" text-anchor="start" >analiza el trozo 2</text>
+<rect x="150" y="169" width="100" height="26" rx="8" class="caja" />
+<text x="200.0" y="186.0" class="t t-xs t-mono" text-anchor="middle" >Sender (clon)</text>
+<path d="M260 182C310 182 320 150 372 150" class="ln s-fis" marker-end="url(#f09d4-w)" style="stroke-width:1.8" fill="none"/>
+<rect x="20" y="220" width="240" height="70" rx="10" class="c-red" />
+<text x="34" y="242" class="t t-b k-red" text-anchor="start" >Hilo 3</text>
+<text x="34" y="260" class="t t-s" text-anchor="start" >analiza el trozo 3</text>
+<rect x="150" y="254" width="100" height="26" rx="8" class="caja" />
+<text x="200.0" y="271.0" class="t t-xs t-mono" text-anchor="middle" >Sender (clon)</text>
+<path d="M260 267C310 267 320 150 372 150" class="ln s-fis" marker-end="url(#f09d4-w)" style="stroke-width:1.8" fill="none"/>
+<text x="280" y="40" class="t t-xs k-warm" text-anchor="start" >send(resumen)</text>
+<text x="280" y="56" class="t t-xs k-warm" text-anchor="start" >MUEVE el valor</text>
+<rect x="372" y="100" width="270" height="100" rx="12" class="c-fis" />
+<text x="507" y="122" class="t t-b" text-anchor="middle" >cola de mensajes</text>
+<rect x="388" y="138" width="52" height="40" rx="8" class="caja" />
+<text x="414.0" y="162.0" class="t t-s t-mono" text-anchor="middle" >R 2</text>
+<rect x="448" y="138" width="52" height="40" rx="8" class="caja" />
+<text x="474.0" y="162.0" class="t t-s t-mono" text-anchor="middle" >R 1</text>
+<rect x="508" y="138" width="52" height="40" rx="8" class="caja" />
+<text x="534.0" y="162.0" class="t t-s t-mono" text-anchor="middle" >R 3</text>
+<rect x="570" y="138" width="56" height="40" rx="8" class="caja" />
+<text x="598.0" y="162.0" class="t t-xs t-m" text-anchor="middle" >libre</text>
+<path d="M642 150C680 150 690 150 712 150" class="ln s-enl" marker-end="url(#f09d4-g)" style="stroke-width:1.8" fill="none"/>
+<text x="678" y="138" class="t t-xs k-enl" text-anchor="middle" >recv()</text>
+<rect x="712" y="100" width="170" height="100" rx="10" class="c-enl" />
+<text x="727" y="124" class="t t-b k-enl" text-anchor="start" >Hilo principal</text>
+<text x="727" y="144" class="t t-s" text-anchor="start" >Receiver (uno solo)</text>
+<text x="727" y="162" class="t t-xs t-mono" text-anchor="start" >for resumen in receptor</text>
+<text x="727" y="180" class="t t-xs t-mono" text-anchor="start" >{ total.unir(…) }</text>
+<rect x="372" y="230" width="510" height="74" rx="10" class="caja" />
+<text x="388" y="252" class="t t-b" text-anchor="start" >Cuándo termina el for del receptor</text>
+<text x="388" y="272" class="t t-s" text-anchor="start" >Cuando TODOS los Sender desaparecen: los de los hilos al terminar y el original de main (drop).</text>
+<text x="388" y="287" class="t t-s" text-anchor="start" >Si main conserva uno, la cola sigue abierta y el receptor espera para siempre.</text>
+<rect x="20" y="322" width="860" height="58" rx="8" class="caja" />
+<text x="450" y="344" class="t t-s t-m" text-anchor="middle" >Se reciben en el orden de llegada, no en el de lanzamiento: R 2, R 1, R 3.</text>
+<text x="450" y="359" class="t t-s t-m" text-anchor="middle" >send mueve el valor: después de enviarlo, el hilo que lo envió ya no puede tocarlo (ownership otra vez).</text>
+</svg></div><figcaption><b>Un canal <code>mpsc</code>.</b> Tres hilos productores a la izquierda, cada uno con su <code>Sender</code> (clones del mismo). Cada uno analiza su trozo y llama a <code>send</code>, que mueve el <code>Resumen</code> a la cola del centro. A la derecha, el hilo principal con el único <code>Receiver</code> recibe los resúmenes en el orden en que llegan, no en el orden en que se lanzaron. Cuando los tres <code>Sender</code> desaparecen (el hilo termina o se hace <code>drop</code>), la cola se cierra y el <code>for</code> del receptor termina. En una nota: el valor enviado ya no existe para quien lo envió.</figcaption></figure><div class="prose"><p>Lo importante está en dos verbos. <code>send</code> <b>mueve</b> el valor: después de enviarlo, el hilo productor ya no puede tocarlo, porque es la regla de ownership otra vez. Y por eso no hay carrera posible: un dato nunca está en dos hilos a la vez, está en uno o en el otro. Esa es la idea que Go popularizó en una frase (no comuniques compartiendo memoria; comparte memoria comunicando) y que Rust hace cumplir con tipos. Un canal de Go (capítulo <a href="https://aaramirez.github.io/go/06-canales-y-select.html" target="_blank" rel="noopener">6 de Go</a>) deja que varias goroutines reciban del mismo canal; el de <code>std::sync::mpsc</code> tiene un único receptor. (Para varios consumidores, el ecosistema ofrece <code>crossbeam-channel</code> y <code>flume</code>.)</p><p>El segundo verbo es el cierre. El receptor sabe que no llegará nada más cuando <b>todos</b> los <code>Sender</code> desaparecen, y por eso el <code>drop(emisor)</code> de <code>main</code> es necesario: <code>main</code> guardó el original, y mientras exista, la cola sigue «abierta». Es una de las pocas trampas del tema: olvidarlo no es un error de compilación sino un programa que espera para siempre. También hay <code>sync_channel(n)</code>, un canal con tope de <code>n</code> mensajes: el productor que llena la cola espera, y así un productor rápido no inunda la memoria con un consumidor lento.</p><p>Pruébalo con <code>cargo run --example cap09_canales</code>, varias veces: el orden de los mensajes «llegó el trozo N» puede cambiar de una corrida a otra (depende de qué hilo termine primero) y el resumen total es siempre el mismo. Si pones en comentario la línea <code>drop(emisor);</code>, el programa imprime los tres trozos y se queda colgado (detenlo con Ctrl+C): el receptor sigue esperando porque <code>main</code> conserva un <code>Sender</code>. Y si después de <code>emisor.send(...)</code> usas <code>parcial.lineas</code>, el compilador responde <code>error[E0382]: borrow of moved value: parcial</code>: el valor ya viajó por el canal.</p></div></section>
+<section><h2>Paralelismo de datos con Rayon</h2><div class="prose"><p>Los hilos a mano tienen un costo en trabajo: calcular los trozos, lanzar, esperar, juntar. Cuando lo que quieres es el patrón más común (hacer lo mismo con cada elemento de una colección, en paralelo), existe una biblioteca que lo reduce a una palabra. <b>Rayon</b> es un <i>crate</i> (la unidad de publicación de Rust, <a href="https://docs.rs/rayon" target="_blank" rel="noopener">documentación en docs.rs</a>) de <b>paralelismo de datos</b> (<i>data parallelism</i>: la misma operación sobre cada elemento de una colección): convierte un iterador secuencial (capítulo 7) en uno paralelo. Su README lo resume así: es ligero, facilita pasar de una computación secuencial a una paralela y <b>garantiza que no hay carreras de datos</b>. Casi siempre basta cambiar <code>.iter()</code> por <code>.par_iter()</code>.</p><p>El analizador de Gonzalo, con Rayon:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">use rayon::prelude::*;</span>
+<span class="ln"></span>
+<span class="ln">fn analizar_en_paralelo(texto: &amp;str) -&gt; Resumen {</span>
+<span class="ln">    texto</span>
+<span class="ln">        .par_lines()                                   // las líneas, repartidas entre los hilos</span>
+<span class="ln">        .fold(Resumen::default, |mut parcial, linea| { // cada hilo suma en su propio Resumen</span>
+<span class="ln">            parcial.agregar(&amp;leer_linea(linea));</span>
+<span class="ln">            parcial</span>
+<span class="ln">        })</span>
+<span class="ln">        .reduce(Resumen::default, Resumen::unir)       // y los parciales se unen</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Se lee en dos tiempos. <code>fold</code> recorre las líneas de cada trozo empezando de un <code>Resumen::default()</code> propio: nadie comparte nada. <code>reduce</code> junta los parciales con <code>Resumen::unir</code>, el método de la biblioteca. Es el mismo reparto que se hizo a mano con <code>thread::scope</code>, y la misma idea de «cada hilo con su cuaderno y la suma al final», en seis líneas. Si el closure intentara tocar un dato común sin protección, el compilador lo rechazaría por las mismas reglas de <code>Send</code> y <code>Sync</code>.</p></div><figure class="fig fig-arquitectura" id="09-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:740px" role="img" aria-label="Rayon reparte el registro entre hilos. Arriba, el texto del registro partido en trozos. En medio, cuatro hilos de la piscina; cada uno toma trozos y deja un Resumen parcial. Una flecha naranja muestra el robo de trabajo: el hilo 3 terminó pronto y toma la mitad de lo que le falta al hilo 4. Abajo, reduce une los cuatro resúmenes parciales con Resumen::unir hasta dejar un solo Resumen. A la derecha, el tamaño de la piscina: uno por procesador lógico por omisión.">
+<defs>
+<marker id="f09d5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f09d5-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f09d5-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f09d5-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f09d5-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="30" y="24" class="t t-xs t-m" text-anchor="start" >EL REGISTRO: 180.096 LÍNEAS, PARTIDO EN TROZOS QUE TERMINAN EN UN SALTO DE LÍNEA</text>
+<rect x="30" y="34" width="96" height="30" rx="8" class="caja" />
+<text x="78.0" y="53.0" class="t t-xs" text-anchor="middle" >trozo 1</text>
+<rect x="130" y="34" width="96" height="30" rx="8" class="caja" />
+<text x="178.0" y="53.0" class="t t-xs" text-anchor="middle" >trozo 2</text>
+<rect x="230" y="34" width="96" height="30" rx="8" class="caja" />
+<text x="278.0" y="53.0" class="t t-xs" text-anchor="middle" >trozo 3</text>
+<rect x="330" y="34" width="96" height="30" rx="8" class="caja" />
+<text x="378.0" y="53.0" class="t t-xs" text-anchor="middle" >trozo 4</text>
+<rect x="430" y="34" width="96" height="30" rx="8" class="caja" />
+<text x="478.0" y="53.0" class="t t-xs" text-anchor="middle" >trozo 5</text>
+<rect x="530" y="34" width="96" height="30" rx="8" class="caja" />
+<text x="578.0" y="53.0" class="t t-xs" text-anchor="middle" >trozo 6</text>
+<rect x="630" y="34" width="96" height="30" rx="8" class="caja" />
+<text x="678.0" y="53.0" class="t t-xs" text-anchor="middle" >trozo 7</text>
+<rect x="730" y="34" width="96" height="30" rx="8" class="caja" />
+<text x="778.0" y="53.0" class="t t-xs" text-anchor="middle" >trozo 8</text>
+<text x="30" y="98" class="t t-xs t-m" text-anchor="start" >TIEMPO →</text>
+<text x="30" y="134" class="t t-s t-b" text-anchor="start" >Hilo 1</text>
+<path d="M100 148L640 148" class="ln" style="stroke-width:.6"/>
+<rect x="100" y="116" width="80" height="30" rx="8" class="c-red" />
+<text x="140.0" y="135.0" class="t t-xs" text-anchor="middle" >1</text>
+<rect x="184" y="116" width="80" height="30" rx="8" class="c-red" />
+<text x="224.0" y="135.0" class="t t-xs" text-anchor="middle" >5</text>
+<rect x="268" y="116" width="80" height="30" rx="8" class="c-red" />
+<text x="308.0" y="135.0" class="t t-xs" text-anchor="middle" >6</text>
+<text x="30" y="180" class="t t-s t-b" text-anchor="start" >Hilo 2</text>
+<path d="M100 194L640 194" class="ln" style="stroke-width:.6"/>
+<rect x="100" y="162" width="80" height="30" rx="8" class="c-red" />
+<text x="140.0" y="181.0" class="t t-xs" text-anchor="middle" >2</text>
+<rect x="184" y="162" width="113.6" height="30" rx="8" class="c-red" />
+<text x="240.8" y="181.0" class="t t-xs" text-anchor="middle" >7</text>
+<text x="30" y="226" class="t t-s t-b" text-anchor="start" >Hilo 3</text>
+<path d="M100 240L640 240" class="ln" style="stroke-width:.6"/>
+<rect x="100" y="208" width="80" height="30" rx="8" class="c-red" />
+<text x="140.0" y="227.0" class="t t-xs" text-anchor="middle" >3</text>
+<rect x="184" y="208" width="80" height="30" rx="8" class="c-red" />
+<text x="224.0" y="227.0" class="t t-xs" text-anchor="middle" >8</text>
+<text x="30" y="272" class="t t-s t-b" text-anchor="start" >Hilo 4</text>
+<path d="M100 286L640 286" class="ln" style="stroke-width:.6"/>
+<rect x="100" y="254" width="164.0" height="30" rx="8" class="c-red" />
+<text x="182.0" y="273.0" class="t t-xs" text-anchor="middle" >4 (más lento)</text>
+<rect x="268.0" y="254" width="54.8" height="30" rx="8" class="c-red" />
+<text x="295.4" y="273.0" class="t t-xs" text-anchor="middle" >4 (resto)</text>
+<rect x="268.0" y="208" width="54.8" height="30" rx="8" class="c-fis" />
+<text x="295.4" y="227.0" class="t t-xs" text-anchor="middle" >robada</text>
+<rect x="326.8" y="254" width="54.8" height="30" rx="6" class="caja" style="stroke-dasharray:4 3"/>
+<text x="354.2" y="273" class="t t-xs t-m" text-anchor="middle" >ya no</text>
+<path d="M297.4 238C297.4 248 352.0 246 356.2 254" class="ln s-fis ln-d" marker-end="url(#f09d5-w)" style="stroke-width:2" fill="none"/>
+<text x="398.2" y="256" class="t t-xs k-warm" text-anchor="start" >robo de trabajo: el hilo 3 terminó antes</text>
+<text x="398.2" y="270" class="t t-xs k-warm" text-anchor="start" >y toma la mitad de lo que le falta al 4</text>
+<rect x="740" y="100" width="140" height="190" rx="10" class="caja" />
+<text x="750" y="120" class="t t-b" text-anchor="start" >La piscina</text>
+<text x="750" y="140" class="t t-xs" text-anchor="start" >hilos creados una</text>
+<text x="750" y="155" class="t t-xs" text-anchor="start" >sola vez y</text>
+<text x="750" y="170" class="t t-xs" text-anchor="start" >reutilizados.</text>
+<text x="750" y="185" class="t t-xs" text-anchor="start" ></text>
+<text x="750" y="200" class="t t-xs" text-anchor="start" >Por omisión: uno</text>
+<text x="750" y="215" class="t t-xs" text-anchor="start" >por procesador</text>
+<text x="750" y="230" class="t t-xs" text-anchor="start" >lógico.</text>
+<text x="750" y="245" class="t t-xs" text-anchor="start" ></text>
+<text x="750" y="260" class="t t-xs" text-anchor="start" >RAYON_NUM_THREADS</text>
+<text x="30" y="308" class="t t-xs t-m" text-anchor="start" >AL TERMINAR CADA HILO: UN RESUMEN PARCIAL</text>
+<rect x="60" y="318" width="130" height="32" rx="8" class="c-tra" />
+<text x="125.0" y="338.0" class="t t-s" text-anchor="middle" >Resumen 1</text>
+<path d="M125 350C125 372 450 368 450 390" class="ln s-tra" marker-end="url(#f09d5-a)" style="stroke-width:1.5" fill="none"/>
+<rect x="240" y="318" width="130" height="32" rx="8" class="c-tra" />
+<text x="305.0" y="338.0" class="t t-s" text-anchor="middle" >Resumen 2</text>
+<path d="M305 350C305 372 450 368 450 390" class="ln s-tra" marker-end="url(#f09d5-a)" style="stroke-width:1.5" fill="none"/>
+<rect x="420" y="318" width="130" height="32" rx="8" class="c-tra" />
+<text x="485.0" y="338.0" class="t t-s" text-anchor="middle" >Resumen 3</text>
+<path d="M485 350C485 372 450 368 450 390" class="ln s-tra" marker-end="url(#f09d5-a)" style="stroke-width:1.5" fill="none"/>
+<rect x="600" y="318" width="130" height="32" rx="8" class="c-tra" />
+<text x="665.0" y="338.0" class="t t-s" text-anchor="middle" >Resumen 4</text>
+<path d="M665 350C665 372 450 368 450 390" class="ln s-tra" marker-end="url(#f09d5-a)" style="stroke-width:1.5" fill="none"/>
+<rect x="310" y="392" width="280" height="36" rx="8" class="c-fis" />
+<text x="450.0" y="414.0" class="t t-s t-mono" text-anchor="middle" >reduce(…, Resumen::unir)</text>
+<path d="M450 428L450 446" class="ln s-enl" marker-end="url(#f09d5-g)" style="stroke-width:2"/>
+<rect x="330" y="446" width="240" height="22" rx="6" class="c-enl" />
+<text x="450.0" y="461.0" class="t t-s t-b" text-anchor="middle" >Resumen total</text>
+</svg></div><figcaption><b>Rayon reparte el registro entre hilos.</b> Arriba, el texto del registro (180.096 líneas) partido en trozos. En medio, cuatro hilos de la piscina; cada uno toma un trozo, lo procesa y deja un <code>Resumen</code> parcial. Una flecha naranja muestra el <b>robo de trabajo</b>: un hilo que se quedó sin trozos toma la mitad de lo que le falta a otro. Abajo, <code>reduce</code> une los parciales con <code>Resumen::unir</code> hasta quedar un solo <code>Resumen</code>. A la derecha, el número de hilos de la piscina (por omisión, uno por procesador lógico; se cambia con <code>RAYON_NUM_THREADS</code> o con <code>ThreadPoolBuilder</code>).</figcaption></figure><div class="prose"><p>Rayon mantiene una <b>piscina de hilos</b> (<i>thread pool</i>): crea los hilos una vez, por omisión uno por procesador lógico, y los reutiliza. Los hilos se reparten el trabajo con <b>robo de trabajo</b> (<i>work stealing</i>), la misma idea que usa el planificador de Go del <a href="https://aaramirez.github.io/go/05-goroutines.html" target="_blank" rel="noopener">capítulo 5 de Go</a>: si un hilo termina su parte, toma la mitad de la de otro, y así no queda ninguno ocioso mientras otro sigue con un trozo grande. Cuántos hilos conviene usar y cuánto se gana lo explican las leyes del rendimiento paralelo en <a href="https://aaramirez.github.io/computacion-paralela/02-leyes-del-rendimiento.html" target="_blank" rel="noopener">Computación paralela, capítulo 2</a>.</p><p>Así salió en esta máquina (8 hilos de ejecución sobre 4 núcleos físicos, Rust 1.100.1, modo <i>release</i>, el registro completo de 12 MB; solo se mide el análisis, no la lectura del disco). Son medianas de varias corridas con el computador en reposo; con otros programas trabajando salieron hasta 9 ms con 8 hilos, y los números exactos cambian en cada computador:</p><div class="tbl"><table><thead><tr><th>Hilos de Rayon</th><th>Tiempo</th><th>Frente al secuencial</th></tr></thead><tbody><tr><td>(la biblioteca, un hilo)</td><td>unos 25 ms</td><td>1 vez</td></tr><tr><td>1</td><td>unos 27 ms</td><td>un poco peor: el reparto cuesta</td></tr><tr><td>2</td><td>unos 14 ms</td><td>unas 1,8 veces más rápido</td></tr><tr><td>4</td><td>unos 10 ms</td><td>unas 2,5 veces</td></tr><tr><td>8</td><td>unos 7 ms</td><td>unas 3,6 veces</td></tr></tbody></table></div><p>La mejora es real, pero no es proporcional: con 8 hilos no se gana 8 veces. Hay tres razones. La primera, los 8 «hilos» son 4 núcleos con dos hilos de ejecución cada uno, que comparten recursos. La segunda, hay trabajo que no se reparte: partir el texto en líneas y unir los parciales. La tercera, con 7 ms de trabajo, lanzar y esperar a los hilos ya pesa. Esa es la <b>ley de Amdahl</b> (la parte que no se reparte limita cuánto se gana, que explica el curso de computación paralela) a escala de un ejemplo. Con un registro de un mes, que dura más, se acercaría más al máximo. Y lo importante: <b>el resultado es idéntico</b> con 1, 2, 4 u 8 hilos, algo que el ejemplo comprueba con <code>assert_eq!</code>.</p></div><div class="lab" id="09-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El analizador en paralelo: cambia el número de hilos y mira el tiempo con Rayon</h3></div><p class="hint">Elige cuántos hilos usa Rayon (1, 2, 4 u 8) y pulsa Iniciar para ver cómo se reparten los trozos del registro, con robo de trabajo. Los tiempos son los <b>medidos</b> con <code>cap09_rayon</code> en un computador de 4 núcleos y 8 hilos de ejecución, sobre el registro de 180.096 líneas; la animación del reparto es una simulación. Cambia el número de hilos y compara el tiempo con el secuencial. Mira también cuánto se acerca a la mejora ideal.</p><style>
+[id="09-lab-2"] .r9l2-svg{width:100%;max-width:640px;display:block;height:auto;margin:0 auto;font-family:var(--f-display)}
+[id="09-lab-2"] .r9l2-svg text{fill:var(--ink);font-size:11px}
+[id="09-lab-2"] .r9l2-svg .r9l2-m{fill:var(--muted)}
+[id="09-lab-2"] .r9l2-svg .r9l2-mono{font-family:var(--f-mono)}
+[id="09-lab-2"] .r9l2-rot{font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:6px 0 2px}
+[id="09-lab-2"] .r9l2-datos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px}
+[id="09-lab-2"] .r9l2-dato{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;display:grid;gap:2px;min-width:0}
+[id="09-lab-2"] .r9l2-dato b{font:700 1.1rem var(--f-display);color:var(--accent);font-variant-numeric:tabular-nums}
+[id="09-lab-2"] .r9l2-dato span{font:500 .72rem var(--f-display);color:var(--muted)}
+[id="09-lab-2"] .readout.texto{display:block;line-height:1.55}
+</style>
+<div class="opciones">
+  <label>Hilos de Rayon
+    <select id="r9l2-n" aria-label="Número de hilos de Rayon">
+      <option value="1">1</option><option value="2">2</option><option value="4" selected>4</option><option value="8">8</option>
+    </select></label>
+  <label>Velocidad
+    <select id="r9l2-vel" aria-label="Velocidad de la animación">
+      <option value="0.5">Lenta</option><option value="1" selected>Normal</option><option value="2.5">Rápida</option>
+    </select></label>
+</div>
+<div class="btns">
+  <button type="button" id="r9l2-paso">Paso</button>
+  <button type="button" id="r9l2-play" class="primary" aria-pressed="false">Iniciar</button>
+  <button type="button" id="r9l2-rein">Reiniciar</button>
+</div>
+<span class="r9l2-rot">Reparto del registro en 16 trozos (simulado)</span>
+<svg class="r9l2-svg" id="r9l2-reparto" viewBox="0 0 640 300" role="img" aria-label="Los hilos de Rayon y los trozos del registro que procesa cada uno"></svg>
+<span class="r9l2-rot">Tiempo medido con cap09_rayon en 180.096 líneas (4 núcleos, 8 hilos de ejecución)</span>
+<svg class="r9l2-svg" id="r9l2-barras" viewBox="0 0 640 190" role="img" aria-label="Tiempo medido del análisis: secuencial y con 1, 2, 4 y 8 hilos de Rayon"></svg>
+<div class="r9l2-datos">
+  <div class="r9l2-dato"><b id="r9l2-t">—</b><span>tiempo medido con estos hilos</span></div>
+  <div class="r9l2-dato"><b id="r9l2-s">—</b><span>veces más rápido que el secuencial (unos 25 ms)</span></div>
+  <div class="r9l2-dato"><b id="r9l2-i">—</b><span>mejora ideal (si no hubiera costos)</span></div>
+  <div class="r9l2-dato"><b id="r9l2-e">—</b><span>eficiencia: mejora medida frente a la ideal</span></div>
+</div>
+<div class="readout texto" aria-live="polite"><span id="r9l2-out"></span></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mide tú mismo el reparto</h3></div><p>La primera línea genera el registro completo (unos 12 MB, siempre igual). Desde la raíz del proyecto:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --release --example generar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --release --example cap09_rayon</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre la segunda línea tres veces y anota la columna «mediana» de cada fila.</span></li><li><span>Corre <code>cargo run --example cap09_rayon</code> (sin <code>--release</code>) y compara.</span></li><li><span>Abre <code>examples/cap09_rayon.rs</code>, cambia <code>[1, 2, 4, 8]</code> por <code>[1, 3, 6, 16]</code> y corre de nuevo. Si tu computador tiene menos de 16 hilos de ejecución, ¿qué pasa con la fila de 16?</span></li></ol><p><b>Qué observar:</b> en modo <i>release</i> los tiempos son de unas decenas de milisegundos y mejoran al subir los hilos, sin llegar a ser proporcionales; en modo depuración todo tarda varias veces más (el capítulo 3 explica la diferencia). Los números de tu máquina serán otros: lo que se repite es la forma, 1 hilo igual o peor que el secuencial, 2 hilos casi el doble de rápido y cada hilo adicional con menos ganancia. Los <code>assert_eq!</code> del ejemplo garantizan que el resumen no cambia.</p></div></section>
+<section><h2><code>async</code>/<code>await</code>, futuros y Tokio</h2><div class="prose"><p>Hasta aquí el trabajo era de <b>cálculo</b>: leer líneas, sumar. Para eso sirven los hilos. Otro caso es el de las tareas que <b>esperan</b>: un servidor que atiende miles de conexiones, un programa que lee varios archivos o consulta varios servicios (como el verificador de Gonzalo en Go). Lanzar un hilo por tarea desperdicia memoria (cada hilo reserva su pila, del orden de megabytes) y no escala a miles. La respuesta moderna es <code>async</code>/<code>await</code>, estable en Rust desde la versión 1.39 (7 de noviembre de 2019).</p><p>Una función <code>async fn</code> no se ejecuta al llamarla: devuelve un <b>futuro</b> (<i>future</i>), un valor que representa un trabajo que todavía no se hizo. Es la diferencia con JavaScript, donde una promesa empieza a ejecutarse en cuanto la creas: un futuro de Rust es <b>perezoso</b> y no avanza hasta que alguien lo espera con <code>.await</code> o se lo entrega a un <b>ejecutor</b> (<i>executor</i>). Un <code>.await</code> dice «aquí puedo esperar; mientras tanto, que corra otra tarea». El compilador convierte cada <code>async fn</code> en una máquina de estados (cada <code>.await</code> es un punto donde la función puede suspenderse), sin recolector ni hilo por tarea.</p><p>Y aquí viene un hecho que sorprende a quien llega de otros lenguajes: <b>la biblioteca estándar define los futuros y la sintaxis <code>async</code>/<code>await</code>, pero no trae un ejecutor.</b> Hay que elegir uno, y el más usado es <b>Tokio</b>, un <i>crate</i> con un ejecutor de varios hilos, temporizadores, red y archivos asíncronos. Es una decisión de diseño: el lenguaje no obliga a pagar por un ejecutor que no quieres (en un microcontrolador, por ejemplo). El proyecto del curso ya lo declara como dependencia de los ejemplos.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">async fn leer_y_analizar(ruta: String) -&gt; Result&lt;(String, Resumen), std::io::Error&gt; {</span>
+<span class="ln">    let texto = tokio::fs::read_to_string(&amp;ruta).await?; // aquí la tarea se suspende</span>
+<span class="ln">    Ok((ruta, analizar(&amp;texto)))</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">#[tokio::main]</span>
+<span class="ln">async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {</span>
+<span class="ln">    let mut tareas = JoinSet::new();</span>
+<span class="ln">    for ruta in rutas {</span>
+<span class="ln">        tareas.spawn(leer_y_analizar(ruta));   // lanza una tarea y sigue</span>
+<span class="ln">    }</span>
+<span class="ln">    while let Some(terminada) = timeout(Duration::from_secs(5), tareas.join_next()).await? {</span>
+<span class="ln">        let (ruta, resumen) = terminada??;     // un `?` por la tarea y otro por la lectura</span>
+<span class="ln">        println!("{ruta}: {} líneas", resumen.lineas);</span>
+<span class="ln">    }</span>
+<span class="ln">    Ok(())</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><code>#[tokio::main]</code> es una macro (el <a href="https://aaramirez.github.io/rust/11-unsafe-y-ffi.html" target="_blank" rel="noopener">capítulo 11</a> explica cómo funcionan) que crea el ejecutor y le entrega <code>main</code>. <code>tokio::spawn</code> (aquí, a través de un <code>JoinSet</code>, que agrupa las tareas) crea una <b>tarea</b> (<i>task</i>): un futuro que el ejecutor reparte entre sus hilos de trabajo, tantos como núcleos haya. Una tarea es mucho más barata que un hilo: el tutorial de Tokio dice que requiere una sola asignación de memoria y 64 bytes (más lo que guarde su estado), no megabytes de pila, así que se pueden tener decenas de miles. El doble <code>??</code> es el patrón de errores del <a href="https://aaramirez.github.io/rust/08-errores.html" target="_blank" rel="noopener">capítulo 8</a>: el primero revisa que la tarea no haya entrado en pánico y el segundo, el <code>Result</code> de lo que la tarea hacía.</p></div><figure class="fig fig-flujo" id="09-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:740px" role="img" aria-label="Tareas async y el ejecutor de Tokio. A la izquierda, tres tareas: leer muestra.log, leer danado.log y analizar. Al centro, el ejecutor con una cola de tareas listas y un hilo que llama a poll sobre una. A la derecha, el sistema operativo y el disco. El hilo corre una tarea hasta su siguiente await; ahí la tarea se aparta, esperando al disco, y el hilo pasa a otra; cuando el disco responde, el ejecutor la vuelve a poner en la cola de listas. Debajo, una línea de tiempo con un solo hilo: las esperas se superponen.">
+<defs>
+<marker id="f09d6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker>
+<marker id="f09d6-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker>
+<marker id="f09d6-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+<marker id="f09d6-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--c-red)"/></marker>
+<marker id="f09d6-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="30" y="24" class="t t-xs t-m" text-anchor="start" >TAREAS (async fn)</text>
+<text x="350" y="24" class="t t-xs t-m" text-anchor="start" >EJECUTOR DE TOKIO</text>
+<text x="700" y="24" class="t t-xs t-m" text-anchor="start" >SISTEMA OPERATIVO</text>
+<rect x="20" y="40" width="250" height="52" rx="10" class="c-red" />
+<text x="34" y="62" class="t t-s t-b" text-anchor="start" >A · leer muestra.log</text>
+<text x="34" y="80" class="t t-xs t-m" text-anchor="start" >estado: esperando al disco</text>
+<rect x="20" y="102" width="250" height="52" rx="10" class="c-red" />
+<text x="34" y="124" class="t t-s t-b" text-anchor="start" >B · leer danado.log</text>
+<text x="34" y="142" class="t t-xs t-m" text-anchor="start" >estado: esperando al disco</text>
+<rect x="20" y="164" width="250" height="52" rx="10" class="c-enl" />
+<text x="34" y="186" class="t t-s t-b" text-anchor="start" >C · analizar</text>
+<text x="34" y="204" class="t t-xs t-m" text-anchor="start" >estado: lista para correr</text>
+<rect x="340" y="40" width="300" height="176" rx="12" class="c-fis" />
+<text x="354" y="62" class="t t-b" text-anchor="start" >cola de tareas listas</text>
+<rect x="354" y="72" width="60" height="28" rx="8" class="caja" />
+<text x="384.0" y="90.0" class="t t-s t-mono" text-anchor="middle" >C</text>
+<rect x="420" y="72" width="60" height="28" rx="8" class="caja" />
+<text x="450.0" y="90.0" class="t t-xs t-m" text-anchor="middle" >·</text>
+<rect x="486" y="72" width="60" height="28" rx="8" class="caja" />
+<text x="516.0" y="90.0" class="t t-xs t-m" text-anchor="middle" >·</text>
+<text x="354" y="128" class="t t-s t-b" text-anchor="start" >hilo de trabajo del ejecutor</text>
+<rect x="354" y="138" width="272" height="64" rx="8" class="caja" />
+<text x="490.0" y="159.0" class="t t-xs" text-anchor="middle" >poll(C): corre hasta el próximo .await</text>
+<text x="490.0" y="174.0" class="t t-xs" text-anchor="middle" >o hasta terminar. Tokio usa un hilo</text>
+<text x="490.0" y="189.0" class="t t-xs" text-anchor="middle" >por núcleo (en multi_thread).</text>
+<rect x="700" y="40" width="180" height="176" rx="12" class="caja" />
+<text x="790" y="66" class="t t-b" text-anchor="middle" >disco / red</text>
+<rect x="716" y="78" width="148" height="28" rx="8" class="caja" />
+<text x="790.0" y="96.0" class="t t-xs t-mono" text-anchor="middle" >leer muestra.log …</text>
+<rect x="716" y="116" width="148" height="28" rx="8" class="caja" />
+<text x="790.0" y="134.0" class="t t-xs t-mono" text-anchor="middle" >leer danado.log …</text>
+<text x="790" y="176" class="t t-xs t-m" text-anchor="middle" >avisa al ejecutor cuando</text>
+<text x="790" y="190" class="t t-xs t-m" text-anchor="middle" >los datos están listos</text>
+<path d="M270 66C300 66 310 100 336 140" class="ln s-red ln-d" marker-end="url(#f09d6-b)" style="stroke-width:1.5" fill="none"/>
+<path d="M640 100C660 100 680 92 700 92" class="ln s-fis" marker-end="url(#f09d6-w)" style="stroke-width:1.6" fill="none"/>
+<path d="M700 130C680 130 660 150 640 120" class="ln s-enl ln-d" marker-end="url(#f09d6-g)" style="stroke-width:1.6" fill="none"/>
+<text x="662" y="86" class="t t-xs k-warm" text-anchor="middle" >.await</text>
+<text x="662" y="160" class="t t-xs k-enl" text-anchor="middle" >listo: wake</text>
+<text x="30" y="252" class="t t-xs t-m" text-anchor="start" >LÍNEA DE TIEMPO (UN SOLO HILO DE TRABAJO)</text>
+<text x="30" y="288" class="t t-s t-b" text-anchor="start" >hilo</text>
+<text x="30" y="336" class="t t-s t-b" text-anchor="start" >disco A</text>
+<text x="30" y="366" class="t t-s t-b" text-anchor="start" >disco B</text>
+<rect x="140" y="270" width="46.8" height="28" rx="8" class="c-red" />
+<text x="163.4" y="288.0" class="t t-xs" text-anchor="middle" >A</text>
+<rect x="186.8" y="270" width="46.8" height="28" rx="8" class="c-red" />
+<text x="210.20000000000002" y="288.0" class="t t-xs" text-anchor="middle" >B</text>
+<rect x="374.0" y="270" width="46.8" height="28" rx="8" class="c-red" />
+<text x="397.4" y="288.0" class="t t-xs" text-anchor="middle" >A</text>
+<rect x="420.8" y="270" width="46.8" height="28" rx="8" class="c-enl" />
+<text x="444.2" y="288.0" class="t t-xs" text-anchor="middle" >C</text>
+<rect x="483.20000000000005" y="270" width="46.8" height="28" rx="8" class="c-red" />
+<text x="506.6" y="288.0" class="t t-xs" text-anchor="middle" >B</text>
+<rect x="530.0" y="270" width="46.8" height="28" rx="8" class="c-enl" />
+<text x="553.4" y="288.0" class="t t-xs" text-anchor="middle" >C</text>
+<rect x="186.8" y="322" width="187.2" height="22" rx="5" class="c-fis" />
+<text x="280.4" y="337.0" class="t t-xs" text-anchor="middle" >A espera el disco</text>
+<rect x="233.6" y="352" width="249.60000000000002" height="22" rx="5" class="c-fis" />
+<text x="358.4" y="367.0" class="t t-xs" text-anchor="middle" >B espera el disco</text>
+<path d="M140 392L623.6 392" class="ln" marker-end="url(#f09d6-a)" style="stroke-width:1.2"/>
+<text x="623.6" y="410" class="t t-xs t-m" text-anchor="end" >tiempo</text>
+<text x="140" y="410" class="t t-xs t-m" text-anchor="start" >las esperas de A y B se superponen: el hilo no se queda mirando al disco</text>
+<rect x="20" y="424" width="860" height="36" rx="8" class="caja" />
+<text x="450" y="446" class="t t-s t-m" text-anchor="middle" >Una tarea solo cede el hilo en sus .await (es cooperativa). Un cálculo largo sin .await bloquea a las demás tareas de ese hilo.</text>
+</svg></div><figcaption><b>Tareas <code>async</code> y el ejecutor de Tokio.</b> A la izquierda, tres tareas (leer <code>muestra.log</code>, leer <code>danado.log</code> y analizar). Al centro, el ejecutor con una cola de tareas listas y un hilo que llama a <code>poll</code> sobre una de ellas. A la derecha, el sistema operativo y el disco. El hilo corre una tarea hasta su siguiente <code>.await</code>; ahí la tarea se aparta (queda «esperando el disco») y el hilo pasa a otra; cuando el disco responde, el ejecutor la vuelve a poner en la cola de listas. Debajo, la línea de tiempo con un solo hilo: las esperas de las tres tareas se superponen.</figcaption></figure><div class="prose"><p>Una regla fina que explica los errores que verás: una tarea solo cede el hilo <b>en sus <code>.await</code></b>. Es <b>cooperativa</b>. Si una tarea hace un cálculo largo sin ningún <code>.await</code>, bloquea al hilo y todas las que comparten ese hilo esperan. Los cálculos pesados (como analizar 12 MB) no van en una tarea <code>async</code>: van en <code>tokio::task::spawn_blocking</code> o en Rayon. Es una diferencia con las goroutines de Go, que el planificador puede interrumpir aunque no haya un punto de espera (Go lo hace desde la versión 1.14 y lo cuenta el <a href="https://aaramirez.github.io/go/05-goroutines.html" target="_blank" rel="noopener">capítulo 5 de Go</a>); en Rust, cada punto de suspensión está escrito en el código.</p><p>El costo de esta elección es que <code>async</code> <b>contagia</b>: una función que espera tiene que ser <code>async</code> y quien la llame también, hasta <code>main</code>. Es el mismo problema que en JavaScript y Python, y la razón por la que Go, que eligió ocultar la espera, se siente más simple en servicios de red. El precio de Rust es el control: sin recolector, sin ejecutor impuesto, y con el compilador revisando que lo que cruza entre tareas es <code>Send</code>. Una tarea que lanzas con <code>tokio::spawn</code> tiene que cumplir <code>Send + 'static</code>, la misma exigencia que <code>thread::spawn</code>, y los mensajes de error son los que ya conoces. El bucle de eventos de JavaScript se explica en <a href="https://aaramirez.github.io/javascript/06-event-loop.html" target="_blank" rel="noopener">JavaScript, capítulo 6</a>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Tareas que esperan al disco</h3></div><p>Desde la raíz del proyecto (la primera compilación de Tokio tarda un poco):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>cargo run --example cap09_tokio</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cargo run --example cap09_tokio -- registros/muestra.log registros/danado.log registros/no-existe.log</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre la primera línea y mira el resumen de cada archivo y el total.</span></li><li><span>Corre la segunda: incluye un archivo que no existe.</span></li><li><span>Corre la primera varias veces y mira si el orden de las dos primeras líneas cambia.</span></li></ol><p><b>Qué observar:</b> <code>muestra.log</code> tiene 12 líneas y 0 ilegibles, y <code>danado.log</code> tiene 10 líneas y 4 ilegibles, así que el total es 22 líneas y 4 ilegibles. Las dos tareas terminan en el orden que el disco decida, que puede variar. Con un archivo inexistente el programa termina con <code>Error: Os { code: 2, kind: NotFound, … }</code> (el texto del mensaje depende de tu sistema): el error de la tarea llega a <code>main</code> por el segundo <code>?</code>.</p></div></section>
+<section><h2>Los modelos de concurrencia comparados: hilos, bucle de eventos, goroutines y actores</h2><div class="prose"><p>Rust no tiene un único modelo: ofrece <b>hilos del sistema</b> con memoria compartida protegida (este capítulo), <b>canales</b> al estilo de las goroutines, <b>paralelismo de datos</b> con Rayon y <b>tareas <code>async</code></b> con un ejecutor. Cuál conviene según el problema, y cómo se comparan con el bucle de eventos de JavaScript, las goroutines de Go y los actores de Erlang, es el tema de <a href="https://aaramirez.github.io/backend/03-concurrencia.html" target="_blank" rel="noopener">Backend y APIs, capítulo 3</a>. Como regla de bolsillo: si esperas la red o el disco, <code>async</code>; si calculas, hilos o Rayon; si tienes un estado que muchos tocan, <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> o, mejor, un canal.</p></div><div class="ml"><b>En la práctica</b><p>La promesa de Rayon no es solo de su documentación. En el README del proyecto, el ejemplo es una función que suma los cuadrados de una lista, y la diferencia entre la versión secuencial y la paralela es literalmente <code>input.iter()</code> frente a <code>input.par_iter()</code>. Detrás de ese cambio de una palabra, los tipos del capítulo (<code>Send</code>, <code>Sync</code>) siguen revisando cada closure. Por eso un equipo puede convertir un bucle a paralelo con confianza: si compila, y sin <code>unsafe</code> de por medio, el compilador ya descartó la carrera de datos.</p></div></section>
+<section><h2>Lo que te llevas</h2><div class="prose"><p><b>Si compila, en código seguro, no tiene carreras de datos: el sistema de tipos protege la concurrencia.</b> El problema de Gonzalo era repartir las 180.096 líneas entre los hilos de su computador sin que dos hilos pisen el mismo dato. Rust lo resuelve con las reglas que ya conocías: un closure <code>move</code> se lleva sus datos, y <code>thread::spawn</code> pide <code>Send + 'static</code>; <code>Send</code> y <code>Sync</code> son marcas que el compilador pone solo y que dejan fuera a <code>Rc</code> y <code>RefCell</code>; un dato compartido va dentro de un <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> y no se toca sin su candado, mientras que un dato enviado por un canal se <b>mueve</b> y deja de ser del que lo envió. Rayon reparte el registro entre los hilos y lo hace en unos 7 ms en lugar de unos 25. Para esperar, <code>async</code>/<code>await</code> con Tokio ofrece tareas baratas, con la regla de que ceden solo en sus <code>.await</code>. Rust impide las carreras de datos; no impide los interbloqueos ni los errores de lógica. El siguiente paso es llevar el mismo programa al navegador: el <a href="https://aaramirez.github.io/rust/10-webassembly.html" target="_blank" rel="noopener">capítulo 10, WebAssembly</a>.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué es una carrera de datos y por qué es difícil de encontrar?</summary><p>Dos hilos acceden a la misma memoria a la vez, al menos uno escribe y nada los ordena. El resultado depende del orden en que se intercalen y cambia de una corrida a otra, así que el error aparece a veces y casi nunca cuando se busca.</p></details><details><summary>¿Por qué <code>thread::spawn(|| contador += 1)</code> no compila y con <code>move</code> sí?</summary><p>Sin <code>move</code>, el closure toma prestado <code>contador</code>, y el hilo podría vivir más que la función que lo creó. Con <code>move</code> el closure se lleva el valor. Pero si es un entero, se copia: cada hilo trabaja con su propia copia y el total de <code>main</code> no cambia.</p></details><details><summary>¿Qué significan <code>Send</code> y <code>Sync</code>?</summary><p><code>Send</code>: el valor se puede mover a otro hilo. <code>Sync</code>: una referencia compartida <code>&amp;T</code> se puede usar desde varios hilos a la vez. El compilador los asigna solo a cada tipo y <code>thread::spawn</code> exige <code>Send</code>.</p></details><details><summary>¿Por qué <code>Rc</code> no se puede usar entre hilos y <code>Arc</code> sí?</summary><p>Porque el contador de <code>Rc</code> se cambia sin protección y dos hilos lo dejarían mal. <code>Arc</code> usa operaciones atómicas para el contador, con un pequeño costo.</p></details><details><summary>¿Para qué sirve el <code>Arc</code> si ya tienes un <code>Mutex</code>?</summary><p>El <code>Mutex</code> protege el acceso, pero alguien tiene que ser dueño de él. <code>Arc</code> deja que varios hilos sean dueños del mismo <code>Mutex</code>, y lo libera cuando el último termina.</p></details><details><summary>¿Por qué <code>main</code> hace <code>drop(emisor)</code> antes de recibir del canal?</summary><p>Porque el receptor solo termina cuando todos los <code>Sender</code> desaparecen, y <code>main</code> conserva el original. Sin el <code>drop</code>, el bucle de recepción espera para siempre.</p></details><details><summary>¿Qué impide Rust y qué no impide en concurrencia?</summary><p>Impide las carreras de datos. No impide los interbloqueos (dos hilos que se esperan para siempre), ni los errores de lógica, ni que un orden de ejecución produzca un resultado distinto al que querías.</p></details><details><summary>¿Cuándo usarías Rayon y cuándo Tokio?</summary><p>Rayon, para repartir un cálculo entre núcleos (analizar millones de líneas). Tokio, para muchas tareas que esperan la red o el disco (un servidor, varias consultas). Un cálculo pesado dentro de una tarea <code>async</code> bloquea al hilo.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué orden de memoria (<code>Ordering::Relaxed</code>, <code>Acquire</code>, <code>Release</code>, <code>SeqCst</code>) hay que elegir al usar un atómico y qué cambia entre ellos?<small>Pista: busca «Rust atomics and locks» de Mara Bos y la página de <code>std::sync::atomic::Ordering</code>.</small></li><li>¿Qué es <code>Pin</code> y por qué los futuros lo necesitan?<small>Pista: busca «Rust async book pin».</small></li><li>¿Cómo funciona el robo de trabajo de Rayon por dentro y qué es <code>rayon::join</code>?<small>Pista: busca la entrada de blog de Niko Matsakis sobre Rayon de 2015.</small></li><li>¿Qué hace <code>tokio::task::spawn_blocking</code> y en qué hilos corre?<small>Pista: busca «spawn_blocking» en la documentación de Tokio.</small></li><li>Además de canales con varios consumidores, ¿qué ofrece <code>crossbeam</code> que la biblioteca estándar no tiene (por ejemplo <code>crossbeam-epoch</code> o <code>scope</code>)?<small>Pista: busca «crossbeam-epoch» y «crossbeam-utils» en docs.rs.</small></li><li>¿Qué herramientas detectan interbloqueos y carreras en programas Rust con <code>unsafe</code>?<small>Pista: busca «Miri» y «loom» (el verificador de modelos de concurrencia de Tokio).</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://doc.rust-lang.org/book/ch16-00-concurrency.html" target="_blank" rel="noopener">El libro de Rust: concurrencia sin miedo <small>hilos, canales, <code>Mutex</code>, <code>Arc</code>, <code>Send</code> y <code>Sync</code>, en inglés</small></a><a class="vid" href="https://doc.rust-lang.org/nomicon/send-and-sync.html" target="_blank" rel="noopener">El Rustonomicon: Send y Sync <small>las dos propiedades por dentro, en inglés</small></a><a class="vid" href="https://blog.rust-lang.org/2015/04/10/Fearless-Concurrency.html" target="_blank" rel="noopener">Fearless Concurrency (2015) <small>la entrada del blog de Rust que dio nombre a la idea, en inglés</small></a><a class="vid" href="https://docs.rs/rayon/latest/rayon/" target="_blank" rel="noopener">Rayon: la documentación <small>iteradores paralelos y la piscina de hilos, en inglés</small></a><a class="vid" href="https://tokio.rs/tokio/tutorial" target="_blank" rel="noopener">Tutorial de Tokio <small>tareas, canales y <code>select!</code>, en inglés</small></a><a class="vid" href="https://rust-lang.github.io/async-book/" target="_blank" rel="noopener">El libro de <code>async</code> de Rust <small>futuros, <code>Pin</code> y ejecutores, en inglés</small></a><a class="vid" href="https://blog.rust-lang.org/2019/11/07/Async-await-stable.html" target="_blank" rel="noopener"><code>async</code>/<code>await</code> estable en Rust 1.39 <small>el anuncio del 7 de noviembre de 2019, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="09-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const V=[
+    {nom:'Sin más',ver:['No compila','mal'],
+     cod:"let mut contador = 0;\nlet mut hilos = Vec::new();\nfor _ in 0..4 {\n    hilos.push(thread::spawn(|| {\n        for _ in 0..1000 {\n            contador += 1;\n        }\n    }));\n}",
+     msg:"error[E0373]: closure may outlive the current function, but it borrows `contador`, which is owned by the current function\n  7 |  hilos.push(thread::spawn(|| {\n    |                           ^^ may outlive borrowed value `contador`\n  9 |      contador += 1;\n    |      -------- `contador` is borrowed here\nhelp: to force the closure to take ownership of `contador` (and any other referenced variables), use the `move` keyword\n\n(también E0499 y E0502: el mismo contador queda prestado en cada vuelta)",
+     por:"El closure toma prestado `contador`, pero un hilo puede vivir más que la función que lo creó. `thread::spawn` pide `'static`: nada prestado. Además cuatro hilos querrían un préstamo mutable a la vez (E0499). El compilador sugiere `move`.",
+     escena:'carrera',mem:{nombre:'contador',ini:10}},
+    {nom:'Con move',ver:['Compila, pero no suma','raro'],
+     cod:"let mut contador = 0;\nlet mut hilos = Vec::new();\nfor _ in 0..4 {\n    hilos.push(thread::spawn(move || {\n        for _ in 0..1000 {\n            contador += 1;\n        }\n        contador\n    }));\n}\nfor h in hilos {\n    println!(\"{}\", h.join().unwrap());\n}",
+     msg:"(sin errores ni avisos)\n\nSalida real:\n1000\n1000\n1000\n1000",
+     por:"Con `move`, cada closure se lleva el contador. Como un entero es `Copy`, cada hilo recibe SU propia copia: sumó 1.000 a la suya y `main` no ve nada. No hay carrera porque no hay nada compartido, pero tampoco hay un total. Para compartir hace falta algo más que `move`.",
+     escena:'copias'},
+    {nom:'Con Arc',ver:['No compila','mal'],
+     cod:"let contador = Arc::new(0);\nlet mut hilos = Vec::new();\nfor _ in 0..4 {\n    let contador = Arc::clone(&contador);\n    hilos.push(thread::spawn(move || {\n        for _ in 0..1000 {\n            *contador += 1;\n        }\n    }));\n}",
+     msg:"error[E0594]: cannot assign to data in an `Arc`\n 11 |                 *contador += 1;\n    |                 ^^^^^^^^^^^^^^ cannot assign\n    = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `Arc<i32>`",
+     por:"Ahora los cuatro hilos son dueños del mismo número (`Arc`), pero un `Arc` solo deja LEER. Si dejara escribir, tendríamos la carrera de la figura: por eso el compilador no implementa `DerefMut` para `Arc`. Falta un candado.",
+     escena:'carrera',mem:{nombre:'contador',ini:10}},
+    {nom:'Rc y Mutex',ver:['No compila','mal'],
+     cod:"let contador = Rc::new(Mutex::new(0));\nlet mut hilos = Vec::new();\nfor _ in 0..4 {\n    let contador = Rc::clone(&contador);\n    hilos.push(thread::spawn(move || {\n        for _ in 0..1000 {\n            *contador.lock().unwrap() += 1;\n        }\n    }));\n}",
+     msg:"error[E0277]: `Rc<std::sync::Mutex<i32>>` cannot be sent between threads safely\n 10 |   hilos.push(thread::spawn(move || {\n    |              ------------- ^------ within this closure\n    |              required by a bound introduced by this call\n    = help: the trait `Send` is not implemented for `Rc<std::sync::Mutex<i32>>`",
+     por:"El `Mutex` está bien, pero `Rc` cuenta sus dueños sin operaciones atómicas. Si dos hilos lo clonan a la vez, el contador de dueños se estropea y el valor se libera antes de tiempo. `Rc` no es `Send`, y `thread::spawn` exige `Send`.",
+     escena:'carrera',mem:{nombre:'dueños de Rc',ini:1}},
+    {nom:'Arc y Mutex',ver:['Compila · 4000','bien'],
+     cod:"let contador = Arc::new(Mutex::new(0));\nlet mut hilos = Vec::new();\nfor _ in 0..4 {\n    let contador = Arc::clone(&contador);\n    hilos.push(thread::spawn(move || {\n        for _ in 0..1000 {\n            *contador.lock().unwrap() += 1;\n        }\n    }));\n}\nfor h in hilos { h.join().unwrap(); }\nprintln!(\"{}\", contador.lock().unwrap());",
+     msg:"(sin errores ni avisos)\n\nSalida real:\n4000",
+     por:"`Arc` hace que los cuatro hilos sean dueños del mismo `Mutex`, y el `Mutex` deja entrar a uno a la vez. El resultado es siempre 4.000. El compilador no tuvo que adivinar nada: cada pieza dice por tipo qué se puede hacer.",
+     escena:'mutex'}
+  ];
+  let v=0,paso=0,corriendo=false,ultimo=0,acum=0,pasar=false;
+  const NS='http://www.w3.org/2000/svg';
+  function pasosDe(){
+    const e=V[v].escena;
+    if(e==='copias'){
+      const p=[{msg:'Cada hilo se llevó su propia copia del contador (0). El contador de main vale 0.',h:[0,0,0,0],main:0}];
+      for(let i=1;i<=4;i++){const h=[0,0,0,0];for(let j=0;j<i;j++)h[j]=1000;p.push({msg:'El hilo '+i+' terminó: sumó 1.000 a SU copia. El contador de main sigue en 0.',h:h,main:0});}
+      p[4].msg='Los cuatro terminaron con 1.000 cada uno, y main sigue viendo 0: no había nada compartido.';
+      return p;
+    }
+    if(e==='mutex'){
+      const p=[{msg:'El candado está abierto. Los cuatro hilos esperan para entrar.',lock:-1,cont:0}];
+      for(let i=0;i<4;i++)p.push({msg:'El hilo '+(i+1)+' tiene el candado y suma sus 1.000. Los demás esperan en lock(). Al terminar, la guardia suelta el candado sola.',lock:i,cont:(i+1)*1000});
+      p[4].msg='El último hilo termina: el contador vale 4.000, sin importar el orden en que entraron.';
+      return p;
+    }
+    const m=V[v].mem,s=m.ini,mal=$('#r9l1-orden').value==='mal';
+    const base={A:'—',B:'—',mem:s};
+    if(mal)return [
+      {msg:'Los dos hilos están por sumar 1 a «'+m.nombre+'», que vale '+s+'.',A:'—',B:'—',mem:s},
+      {msg:'El hilo A lee '+s+'.',A:s,B:'—',mem:s,leeA:1},
+      {msg:'El hilo B lee '+s+', antes de que A escriba.',A:s,B:s,mem:s,leeB:1},
+      {msg:'A escribe '+(s+1)+'.',A:s,B:s,mem:s+1,escA:1},
+      {msg:'B escribe '+(s+1)+' otra vez: pisó el resultado de A. «'+m.nombre+'» vale '+(s+1)+' y debía valer '+(s+2)+'. Se perdió una suma: es una carrera de datos.',A:s,B:s,mem:s+1,escB:1,fin:'mal'}];
+    return [
+      {msg:'Los dos hilos están por sumar 1 a «'+m.nombre+'», que vale '+s+'.',A:'—',B:'—',mem:s},
+      {msg:'El hilo A lee '+s+'.',A:s,B:'—',mem:s,leeA:1},
+      {msg:'A escribe '+(s+1)+'.',A:s,B:'—',mem:s+1,escA:1},
+      {msg:'B lee '+(s+1)+'.',A:s,B:s+1,mem:s+1,leeB:1},
+      {msg:'B escribe '+(s+2)+'. Esta vez salió bien, pero solo por suerte: el programa no lo garantiza.',A:s,B:s+1,mem:s+2,escB:1,fin:'bien'}];
+  }
+  function el(t,a,txt){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;return e;}
+  function caja(svg,x,y,w,h,fill,stroke,sw){svg.appendChild(el('rect',{x:x,y:y,width:w,height:h,rx:8,style:'fill:'+fill+';stroke:'+stroke+';stroke-width:'+(sw||1.3)}));}
+  function tx(svg,x,y,s,cls,anc){svg.appendChild(el('text',{x:x,y:y,'text-anchor':anc||'middle','class':cls||''},s));}
+  function flecha(svg,x1,y1,x2,y2,col){
+    svg.appendChild(el('path',{d:'M'+x1+' '+y1+'L'+x2+' '+y2,style:'stroke:'+col+';stroke-width:2;fill:none'}));
+    const a=Math.atan2(y2-y1,x2-x1),s=7;
+    svg.appendChild(el('path',{d:'M'+x2+' '+y2+'L'+(x2-s*Math.cos(a-0.45))+' '+(y2-s*Math.sin(a-0.45))+'L'+(x2-s*Math.cos(a+0.45))+' '+(y2-s*Math.sin(a+0.45))+'z',style:'fill:'+col}));
+  }
+  function escena(){
+    const e=V[v].escena;
+    const compila=(v===1||v===4);
+    if(!compila&&!pasar)return null;
+    return e;
+  }
+  function pintar(){
+    const svg=$('#r9l1-svg');svg.textContent='';
+    const e=escena();
+    const compila=(v===1||v===4);
+    $('#r9l1-lblpasar').style.display=compila?'none':'';
+    $('#r9l1-lblorden').style.display=(e==='carrera')?'':'none';
+    const ps=e?pasosDe():[];
+    const ult=ps.length-1;
+    if(paso>ult)paso=Math.max(0,ult);
+    const bot=!!e;
+    $('#r9l1-paso').disabled=!bot||paso>=ult;
+    $('#r9l1-rein').disabled=!bot;
+    const pl=$('#r9l1-play');pl.disabled=!bot||(paso>=ult&&!corriendo);
+    pl.textContent=corriendo?'Pausa':(bot&&paso>=ult?'Terminó':'Iniciar');pl.setAttribute('aria-pressed',corriendo?'true':'false');
+    if(!e){
+      svg.setAttribute('viewBox','0 0 640 120');
+      caja(svg,40,20,560,80,'var(--paper)','var(--line)');
+      tx(svg,320,52,'El compilador rechaza este programa: no se genera ningún ejecutable.','');
+      tx(svg,320,74,'No hay nada que correr. Marca «Si el compilador lo dejara pasar» para ver qué habría ocurrido.','r9l1-m');
+      $('#r9l1-out').textContent='El error se produce al compilar, antes de que el programa exista: no hay ninguna corrida con mala suerte que descubrir.';
+      return;
+    }
+    const p=ps[paso];
+    $('#r9l1-out').textContent=p.msg+(e==='carrera'||e==='copias'||e==='mutex'?'':'');
+    if(e==='carrera'){
+      svg.setAttribute('viewBox','0 0 640 240');
+      const nom=V[v].mem.nombre;
+      const ja=(x,n,reg,act)=>{caja(svg,x,24,170,110,'var(--accent-soft)','var(--accent)');tx(svg,x+85,46,'Hilo '+n,'');tx(svg,x+85,70,'registro del hilo','r9l1-m');tx(svg,x+85,98,String(reg),'r9l1-mono');if(act)tx(svg,x+85,122,act,'r9l1-m');};
+      ja(20,'A',p.A,p.escA?'escribe '+p.mem:(p.leeA?'lee':''));
+      ja(450,'B',p.B,p.escB?'escribe '+p.mem:(p.leeB?'lee':''));
+      caja(svg,235,24,170,110,'var(--paper)','var(--line)');
+      tx(svg,320,46,'memoria compartida','r9l1-m');tx(svg,320,70,nom,'');
+      tx(svg,320,108,String(p.mem),'r9l1-mono');
+      const col='var(--accent)',cw='var(--warm)';
+      if(p.leeA)flecha(svg,235,86,192,86,col);
+      if(p.leeB)flecha(svg,405,86,448,86,col);
+      if(p.escA)flecha(svg,192,100,233,100,cw);
+      if(p.escB)flecha(svg,448,100,407,100,cw);
+      if(p.fin){
+        const mal=p.fin==='mal';
+        caja(svg,100,160,440,56,mal?'var(--warm-soft)':'var(--good-soft)',mal?'var(--warm)':'var(--good)',1.6);
+        tx(svg,320,184,mal?('Resultado: '+p.mem+' (debía ser '+(p.mem+1)+')'):('Resultado: '+p.mem+' (correcto, de pura suerte)'),'');
+        tx(svg,320,204,mal?'se perdió una suma':'otra corrida podría haber salido mal','r9l1-m');
+      }else{tx(svg,320,190,'Cada suma son tres pasos: leer, sumar y escribir.','r9l1-m');}
+    }else if(e==='copias'){
+      svg.setAttribute('viewBox','0 0 640 240');
+      for(let i=0;i<4;i++){
+        const x=14+i*155;
+        caja(svg,x,20,140,96,'var(--accent-soft)','var(--accent)');
+        tx(svg,x+70,42,'Hilo '+(i+1),'');tx(svg,x+70,62,'su copia del contador','r9l1-m');
+        tx(svg,x+70,92,String(p.h[i]),'r9l1-mono');
+      }
+      caja(svg,170,150,300,70,'var(--paper)','var(--line)');
+      tx(svg,320,172,'contador de main','r9l1-m');tx(svg,320,204,String(p.main),'r9l1-mono');
+    }else if(e==='mutex'){
+      svg.setAttribute('viewBox','0 0 640 250');
+      for(let i=0;i<4;i++){
+        const x=14+i*155,tiene=p.lock===i,hecho=p.lock>i;
+        caja(svg,x,20,140,86,tiene?'var(--good-soft)':'var(--paper)',tiene?'var(--good)':'var(--line)',tiene?2:1.2);
+        tx(svg,x+70,42,'Hilo '+(i+1),'');
+        tx(svg,x+70,66,tiene?'tiene la guardia':(hecho?'terminó':'espera en lock()'),tiene?'':'r9l1-m');
+        tx(svg,x+70,88,tiene?'suma 1.000':(hecho?'+1.000':'—'),'r9l1-m');
+        if(tiene)flecha(svg,x+70,108,320,150,'var(--good)');
+      }
+      caja(svg,170,150,300,80,'var(--card)','var(--accent)',1.6);
+      tx(svg,320,172,'Mutex<i32> dentro de un Arc','r9l1-m');tx(svg,320,206,String(p.cont),'r9l1-mono');
+      tx(svg,320,224,p.lock>=0&&p.lock<4?'candado cerrado':'candado abierto','r9l1-m');
+    }
+  }
+  function cargar(){
+    const o=V[v];
+    $('#r9l1-cod').textContent=o.cod;$('#r9l1-msg').textContent=o.msg;
+    const ve=$('#r9l1-ver');ve.textContent=o.ver[0];ve.className='r9l1-veredicto r9l1-'+o.ver[1];
+    $('#r9l1-msg').className='r9l1-pre'+(o.ver[1]==='mal'?' r9l1-err':'');
+    $('#r9l1-por').textContent=o.por;
+    paso=0;corriendo=false;pintar();
+  }
+  function bucle(t){
+    if(!corriendo)return;
+    if(!ultimo)ultimo=t;
+    acum+=(t-ultimo);ultimo=t;
+    if(acum>=1100){acum=0;const n=pasosDe().length-1;if(paso<n)paso++;if(paso>=n)corriendo=false;pintar();}
+    if(corriendo)requestAnimationFrame(bucle);
+  }
+  raiz.querySelectorAll('#r9l1-vers button').forEach(b=>b.addEventListener('click',()=>{
+    v=+b.dataset.v;
+    raiz.querySelectorAll('#r9l1-vers button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));
+    cargar();
+  }));
+  $('#r9l1-pasar').addEventListener('change',e=>{pasar=e.target.checked;paso=0;corriendo=false;pintar();});
+  $('#r9l1-orden').addEventListener('change',()=>{paso=0;corriendo=false;pintar();});
+  $('#r9l1-paso').addEventListener('click',()=>{corriendo=false;paso++;pintar();});
+  $('#r9l1-rein').addEventListener('click',()=>{corriendo=false;paso=0;pintar();});
+  $('#r9l1-play').addEventListener('click',()=>{
+    if(corriendo){corriendo=false;pintar();return;}
+    if(paso>=pasosDe().length-1)paso=0;
+    corriendo=true;ultimo=0;acum=1100;pintar();requestAnimationFrame(bucle);
+  });
+  cargar();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="09-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  // Medianas medidas con `cargo run --release --example cap09_rayon` (ms); secuencial = analizar() de la biblioteca
+  const SEC=25,MED={1:27,2:14,4:10,8:7};
+  // Duración simulada de cada uno de los 16 trozos (unidades arbitrarias; el trozo 4 y el 11 son más lentos)
+  const DUR=[4,4,5,9,4,4,5,4,4,5,10,4,4,5,4,4];
+  let N=4,t=0,estado=null,corriendo=false,ultimo=0,acum=0;
+  const coma=(x,d)=>x.toFixed(d).replace('.',',');
+  const el=(tg,a,txt)=>{const e=document.createElementNS(NS,tg);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;return e;};
+  function plan(){
+    // reparto voraz: cada hilo que queda libre toma el siguiente trozo (equivale al robo de trabajo en lo que importa aquí)
+    const libre=new Array(N).fill(0),lanes=[];for(let i=0;i<N;i++)lanes.push([]);
+    DUR.forEach((d,k)=>{let m=0;for(let i=1;i<N;i++)if(libre[i]<libre[m])m=i;lanes[m].push({k:k,ini:libre[m],fin:libre[m]+d});libre[m]+=d;});
+    return {lanes:lanes,total:Math.max.apply(null,libre)};
+  }
+  function nuevo(){N=+$('#r9l2-n').value;estado=plan();t=0;}
+  function pintar(){
+    const svg=$('#r9l2-reparto');svg.textContent='';
+    const lanes=estado.lanes,tot=estado.total;
+    const x0=70,W=540,alto=Math.min(30,230/N),sep=alto+10;
+    svg.setAttribute('viewBox','0 0 640 '+(30+N*sep+44));
+    svg.appendChild(el('text',{x:8,y:16,'class':'r9l2-m'},'hilo'));
+    lanes.forEach((ln,i)=>{
+      const y=26+i*sep;
+      svg.appendChild(el('text',{x:8,y:y+alto*0.68},'Hilo '+(i+1)));
+      svg.appendChild(el('rect',{x:x0,y:y,width:W,height:alto,rx:5,style:'fill:var(--paper);stroke:var(--line)'}));
+      ln.forEach(b=>{
+        if(t<=b.ini)return;
+        const fin=Math.min(t,b.fin),w=(fin-b.ini)/tot*W,hecho=t>=b.fin;
+        svg.appendChild(el('rect',{x:x0+b.ini/tot*W,y:y+2,width:Math.max(1,w-1),height:alto-4,rx:4,style:'fill:'+(hecho?'var(--accent-soft)':'var(--warm-soft)')+';stroke:'+(hecho?'var(--accent)':'var(--warm)')}));
+        if(w>22)svg.appendChild(el('text',{x:x0+b.ini/tot*W+w/2,y:y+alto*0.66,'text-anchor':'middle'},String(b.k+1)));
+      });
+    });
+    const yb=26+N*sep+4;
+    svg.appendChild(el('line',{x1:x0+Math.min(t,tot)/tot*W,x2:x0+Math.min(t,tot)/tot*W,y1:20,y2:yb,style:'stroke:var(--warm);stroke-width:1.5'}));
+    svg.appendChild(el('text',{x:x0,y:yb+16,'class':'r9l2-m'},'azul: trozo terminado · naranja: en curso · el número es el trozo (4 y 11 son más lentos)'));
+    svg.appendChild(el('text',{x:x0,y:yb+32,'class':'r9l2-m'},t>=tot?'Todos los hilos terminaron a la vez, casi: nadie quedó ocioso.':'El que termina primero toma el siguiente trozo sin esperar.'));
+    // barras medidas
+    const b=$('#r9l2-barras');b.textContent='';
+    const filas=[['secuencial',SEC,'sec'],['1 hilo',MED[1],1],['2 hilos',MED[2],2],['4 hilos',MED[4],4],['8 hilos',MED[8],8]];
+    filas.forEach((f,i)=>{
+      const y=8+i*34,w=f[1]/30*400,sel=f[2]===N;
+      b.appendChild(el('text',{x:8,y:y+19},f[0]));
+      b.appendChild(el('rect',{x:84,y:y+2,width:w,height:24,rx:5,style:'fill:'+(sel?'var(--accent)':'var(--accent-soft)')+';stroke:var(--accent)'}));
+      b.appendChild(el('text',{x:84+w+8,y:y+19,'class':'r9l2-mono'},f[1]+' ms'));
+      if(typeof f[2]==='number'&&f[2]>1){const ideal=SEC/f[2]/30*400;b.appendChild(el('line',{x1:84+ideal,x2:84+ideal,y1:y,y2:y+28,style:'stroke:var(--good);stroke-width:2;stroke-dasharray:3 3'}));}
+    });
+    b.appendChild(el('text',{x:84,y:182,'class':'r9l2-m'},'línea verde punteada: lo que daría una mejora ideal (secuencial ÷ hilos)'));
+    const m=MED[N],s=SEC/m;
+    $('#r9l2-t').textContent=m+' ms';
+    $('#r9l2-s').textContent=coma(s,1)+' ×';
+    $('#r9l2-i').textContent=N+' ×';
+    $('#r9l2-e').textContent=Math.round(s/N*100)+' %';
+    let msg;
+    if(N===1)msg='Con un solo hilo Rayon no gana: tarda unos 27 ms frente a unos 25 ms del análisis secuencial, porque repartir y juntar cuesta un poco. Repartir solo vale la pena con más de un hilo.';
+    else if(N===8)msg='Con 8 hilos el análisis baja a unos 7 ms: unas 3,6 veces más rápido, no 8. El computador tiene 4 núcleos físicos con dos hilos de ejecución cada uno, que comparten recursos, y hay trabajo que no se reparte. Es la ley de Amdahl a escala de ejemplo.';
+    else msg='Con '+N+' hilos el análisis baja a unos '+MED[N]+' ms: unas '+coma(s,1)+' veces más rápido que el secuencial. La mejora ideal sería '+N+' veces; el resto lo cuesta repartir, juntar los resúmenes y compartir núcleos. En todos los casos el resultado es el mismo resumen.';
+    $('#r9l2-out').textContent=msg;
+    const tope=t>=tot;
+    $('#r9l2-paso').disabled=tope;
+    const pl=$('#r9l2-play');pl.textContent=corriendo?'Pausa':(tope?'Terminó':'Iniciar');pl.setAttribute('aria-pressed',corriendo?'true':'false');pl.disabled=tope&&!corriendo;
+  }
+  function bucle(ts){
+    if(!corriendo)return;
+    if(!ultimo)ultimo=ts;
+    t+=(ts-ultimo)/1000*(+$('#r9l2-vel').value)*estado.total/6;ultimo=ts;
+    if(t>=estado.total){t=estado.total;corriendo=false;}
+    pintar();
+    if(corriendo)requestAnimationFrame(bucle);
+  }
+  $('#r9l2-n').addEventListener('change',()=>{corriendo=false;nuevo();pintar();});
+  $('#r9l2-paso').addEventListener('click',()=>{corriendo=false;t=Math.min(estado.total,Math.floor(t)+1);pintar();});
+  $('#r9l2-rein').addEventListener('click',()=>{corriendo=false;t=0;pintar();});
+  $('#r9l2-play').addEventListener('click',()=>{
+    if(corriendo){corriendo=false;pintar();return;}
+    if(t>=estado.total)t=0;
+    corriendo=true;ultimo=0;requestAnimationFrame(bucle);pintar();
+  });
+  nuevo();pintar();
+})();
+</script>
+</body>
+</html>

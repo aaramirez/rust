@@ -4,7 +4,7 @@ Seguridad de memoria sin recolector de basura: cómo maneja la memoria cada leng
 
 **Ver en línea:** https://aaramirez.github.io/rust/
 
-Este repositorio solo tiene el sitio generado. El curso está en preparación: la tabla de contenido ya está publicada para revisión.
+Este repositorio solo tiene el sitio generado. Curso completo: 11 capítulos con laboratorios interactivos, diagramas y prácticas, y el proyecto de ejemplo [analizador-rs.zip](https://aaramirez.github.io/rust/analizador-rs.zip).
 
 | # | Capítulo |
 |---|---|
