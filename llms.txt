@@ -1,0 +1,34 @@
+# Rust
+
+> Seguridad de memoria sin recolector de basura: por qué no necesita recolector, el ownership y los préstamos de Rust, sus tipos, su concurrencia sin miedo y WebAssembly, con visualizadores de la memoria línea a línea.
+
+Curso visual e interactivo de Alexander A. Ramírez M., con licencia CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/deed.es). Sitio: https://aaramirez.github.io/rust/
+
+Cada página tiene su versión en Markdown (el mismo nombre con .md). El curso entero en un solo archivo: https://aaramirez.github.io/rust/curso-completo.md
+
+## Tabla de contenido
+
+- [Tabla de contenido](https://aaramirez.github.io/rust/temario.md)
+
+## Parte 1 · Por qué Rust
+
+- [01. Por qué Rust](https://aaramirez.github.io/rust/01-por-que-rust.md)
+- [02. Sin recolector](https://aaramirez.github.io/rust/02-memoria.md)
+- [03. Herramientas](https://aaramirez.github.io/rust/03-herramientas.md)
+
+## Parte 2 · Ownership
+
+- [04. Ownership](https://aaramirez.github.io/rust/04-ownership.md)
+- [05. Préstamos y lifetimes](https://aaramirez.github.io/rust/05-prestamos-y-lifetimes.md)
+
+## Parte 3 · Modelar con tipos
+
+- [06. Structs y enums](https://aaramirez.github.io/rust/06-structs-y-enums.md)
+- [07. Traits y genéricos](https://aaramirez.github.io/rust/07-traits-y-genericos.md)
+- [08. Errores](https://aaramirez.github.io/rust/08-errores.md)
+
+## Parte 4 · Rust en el mundo
+
+- [09. Concurrencia sin miedo](https://aaramirez.github.io/rust/09-concurrencia.md)
+- [10. WebAssembly](https://aaramirez.github.io/rust/10-webassembly.md)
+- [11. unsafe y FFI](https://aaramirez.github.io/rust/11-unsafe-y-ffi.md)
